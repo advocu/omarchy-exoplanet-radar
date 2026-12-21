@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 1,
+  "id": "io.github.advocu.exoplanet-radar",
+  "name": "Exoplanet Radar",
+  "version": "1.0.0",
+  "author": "Suyash Verma",
+  "description": "Confirmed exoplanets from the NASA Exoplanet Archive in your bar: live orbit diagrams, Goldilocks checklist, and daily auto-refresh.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Exoplanet Radar",
+    "description": "Star-and-ring icon with confirmed planet count; opens an orbit map and three pages (Latest, Goldilocks, Closest).",
+    "category": "Info",
+    "defaultSection": "right",
+    "allowMultiple": false,
+    "aliases": [
+      "exoplanets",
+      "exoplanet",
+      "goldilocks",
+      "space"
+    ],
+    "defaults": {
+      "refreshHours": 24,
+      "showNewBadges": true,
+      "hologram": false
+    },
+    "schema": [
+      {
+        "key": "refreshHours",
+        "type": "integer",
+        "label": "Auto-refresh interval (hours)",
+        "min": 1,
+        "max": 168,
+        "step": 1,
+        "defaultValue": 24
+      },
+      {
+        "key": "showNewBadges",
+        "type": "boolean",
+        "label": "Show NEW badges for recently added planets",
+        "defaultValue": true
+      },
+      {
+        "key": "hologram",
+        "type": "boolean",
+        "label": "Hologram accent by default (G)",
+        "defaultValue": false
+      }
+    ]
+  },
+  "license": "MIT"
+}

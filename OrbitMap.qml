@@ -1,0 +1,234 @@
+pragma ComponentBehavior: Bound
+// OrbitMap.qml — moving vector star-system Goldilocks orbit map for Exoplanet Radar.
+// Pure QtQuick + QtQuick.Shapes (no Quickshell types), so it runs in the offscreen harness.
+// Host star at the centre, optimistic + conservative habitable-zone bands, the selected
+// planet on a thin circle at its real orbit size, siblings as faint dots.
+// Orbit speed is stylised (slow, readable), not real time.
+// Motion only while `opened` is true; rests after spinIdleMs (20 s) without input.
+import QtQuick
+import QtQuick.Shapes
+import "Formatters.js" as F
+
+Item {
+    id: root
+    // ---- in
+    property var planet: null          // selected planet object (catalog fields), null = nothing selected
+    property var siblings: []          // other planets of the same host star
+    property bool opened: false        // Builder: panel open state; motion only while true
+    property int spinIdleMs: 20000     // rest after 20 s without input (Asteroid Radar pattern)
+    property color fg: "#cacccc"
+    property color accent: "#7fd4d4"
+    property bool holo: false
+    property string fontFamily: "monospace"
+    property int orbitPeriodMs: 48000  // one stylised revolution of the selected planet
+
+    // ---- state
+    readonly property color ink: holo ? "#4cb4ff" : fg
+    property real angle: -Math.PI / 3  // selected planet's drawn angle (radians)
+    property bool spinAwake: false
+    readonly property bool moving: opened && spinAwake && model.orbitAu !== null
+    property int motionTicks: 0        // harness: counts motion steps
+
+    function wake() { if (!opened) return; spinAwake = true; spinIdle.restart() }
+    onOpenedChanged: { if (opened) wake(); else { spinAwake = false; spinIdle.stop() } }
+
+    Timer { id: spinIdle; interval: root.spinIdleMs; onTriggered: root.spinAwake = false }
+    Timer {
+        interval: 50; repeat: true; running: root.moving
+        onTriggered: {
+            root.angle += 2 * Math.PI * interval / root.orbitPeriodMs
+            if (root.angle > Math.PI) root.angle -= 2 * Math.PI
+            root.motionTicks++
+        }
+    }
+
+    // ---- geometry (all AU values come from the catalog / Kopparapu math)
+    readonly property var model: {
+        var p = planet
+        if (!p) return { hz: null, orbitAu: null, orbitSource: null, sibs: [], maxAu: 0, starR: 3 }
+        var hz = F.hzRadii(p.st_lum, p.st_teff)
+        var o = F.orbitAu(p)
+        var sibs = []
+        for (var i = 0; i < siblings.length; i++) {
+            var s = siblings[i]
+            if (!s || s.pl_name === p.pl_name) continue
+            var so = F.orbitAu(s)
+            if (so.au !== null && so.au > 0) sibs.push({ name: s.pl_name, au: so.au })
+        }
+        var maxAu = 0
+        if (hz) maxAu = hz.optOuter
+        if (o.au !== null) maxAu = Math.max(maxAu, o.au)
+        for (var j = 0; j < sibs.length; j++) maxAu = Math.max(maxAu, sibs[j].au)
+        var sr = 2.6
+        if (!F.isNull(p.st_rad) && p.st_rad > 0) sr = Math.max(2.0, Math.min(5.0, 2.6 * Math.pow(p.st_rad, 0.25)))
+        return { hz: hz, orbitAu: o.au, orbitSource: o.source, sibs: sibs, maxAu: maxAu, starR: sr }
+    }
+    readonly property real cx: width / 2
+    readonly property real cy: height / 2
+    readonly property real pad: 22
+    readonly property real pxPerAu: model.maxAu > 0 ? (Math.min(width, height) / 2 - pad) / model.maxAu : 0
+    // Linear AU scale, except orbits closer than insetAu are drawn at a small minimum
+    // radius (still inside everything else) so the planet dot is not hidden by the star.
+    readonly property real insetAu: pxPerAu > 0 ? (model.starR + 13) / pxPerAu : 0
+    readonly property bool orbitInset: model.orbitAu !== null && model.orbitAu < insetAu
+    function px(au) { return au < insetAu ? (model.starR + 13) * Math.sqrt(Math.max(au, 0) / insetAu) : au * pxPerAu }
+    readonly property string hzLabel: !planet ? "" : model.hz ? "" : "habitable zone unknown"
+    readonly property string orbitLabel: !planet ? "" : model.orbitAu === null ? "orbit unknown" : ""
+
+    // Harness: numeric geometry in pixels and AU.
+    function geometry() {
+        var m = model, hz = m.hz
+        return {
+            planet: planet ? planet.pl_name : null,
+            pxPerAu: pxPerAu, cx: cx, cy: cy,
+            hzAu: hz ? [hz.optInner, hz.consInner, hz.consOuter, hz.optOuter] : null,
+            hzPx: hz ? [px(hz.optInner), px(hz.consInner), px(hz.consOuter), px(hz.optOuter)] : null,
+            orbitAu: m.orbitAu, orbitSource: m.orbitSource, orbitPx: m.orbitAu === null ? null : px(m.orbitAu),
+            siblings: m.sibs.map(function (s) { return { name: s.name, au: s.au, px: px(s.au) } }),
+            hzLabel: hzLabel, orbitLabel: orbitLabel, moving: moving, angle: angle
+        }
+    }
+
+    function alpha(a) { return Qt.rgba(root.ink.r, root.ink.g, root.ink.b, a) }
+
+    Shape {
+        id: shape
+        anchors.fill: parent
+        preferredRendererType: Shape.CurveRenderer
+        visible: root.planet !== null
+
+        // sibling orbits
+        ShapePath {
+            strokeColor: root.alpha(0.14); strokeWidth: 1; fillColor: "transparent"
+            PathMultiline {
+                paths: root.model.sibs.map(function (s) {
+                    var r = root.px(s.au), pts = []
+                    for (var k = 0; k <= 96; k++) { var a = k / 96 * 2 * Math.PI; pts.push(Qt.point(root.cx + r * Math.cos(a), root.cy + r * Math.sin(a))) }
+                    return pts
+                })
+            }
+        }
+        // selected planet orbit
+        ShapePath {
+            strokeColor: root.alpha(0.55); strokeWidth: 1; fillColor: "transparent"
+            PathMultiline {
+                paths: {
+                    if (root.model.orbitAu === null) return []
+                    var r = root.px(root.model.orbitAu), pts = []
+                    for (var k = 0; k <= 128; k++) { var a = k / 128 * 2 * Math.PI; pts.push(Qt.point(root.cx + r * Math.cos(a), root.cy + r * Math.sin(a))) }
+                    return [pts]
+                }
+            }
+        }
+    }
+
+    // Habitable-zone bands: thick strokes centred between the band edges.
+    component Band: Shape {
+        property real innerAu: 0
+        property real outerAu: 0
+        property real bandAlpha: 0.1
+        anchors.fill: parent
+        visible: root.planet !== null && root.model.hz !== null && root.pxPerAu > 0
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: root.alpha(band.bandAlpha); fillColor: "transparent"
+            strokeWidth: Math.max(0.5, root.px(band.outerAu - band.innerAu))
+            capStyle: ShapePath.FlatCap
+            startX: root.cx + root.px((band.innerAu + band.outerAu) / 2); startY: root.cy
+            PathAngleArc {
+                centerX: root.cx; centerY: root.cy
+                radiusX: root.px((band.innerAu + band.outerAu) / 2); radiusY: radiusX
+                startAngle: 0; sweepAngle: 360
+            }
+        }
+        id: band
+    }
+    Band { innerAu: root.model.hz ? root.model.hz.optInner : 0; outerAu: root.model.hz ? root.model.hz.optOuter : 0; bandAlpha: 0.08 }
+    Band { innerAu: root.model.hz ? root.model.hz.consInner : 0; outerAu: root.model.hz ? root.model.hz.consOuter : 0; bandAlpha: 0.2 }
+
+    // host star (filled dot, gently scaled by st_rad, capped)
+    Rectangle {
+        visible: root.planet !== null
+        width: root.model.starR * 2; height: width; radius: root.model.starR
+        color: root.ink
+        x: root.cx - root.model.starR; y: root.cy - root.model.starR
+    }
+    // sibling dots (static, spread by index so they do not pile up)
+    Repeater {
+        model: root.planet ? root.model.sibs : []
+        delegate: Rectangle {
+            required property var modelData
+            required property int index
+            readonly property real a: -Math.PI / 2 + (index + 1) * 2.39996
+            readonly property real r: root.px(modelData.au)
+            width: 4; height: 4; radius: 2
+            color: root.ink; opacity: 0.4
+            x: root.cx + r * Math.cos(a) - 2
+            y: root.cy + r * Math.sin(a) - 2
+        }
+    }
+    // selected planet dot
+    Rectangle {
+        id: planetDot
+        visible: root.planet !== null && root.model.orbitAu !== null
+        readonly property real r: root.px(root.model.orbitAu || 0)
+        width: 7; height: 7; radius: 3.5
+        color: root.holo ? root.accent : root.ink
+        x: root.cx + r * Math.cos(root.angle) - 3.5
+        y: root.cy + r * Math.sin(root.angle) - 3.5
+    }
+    Rectangle {  // ring around the selected dot so it reads on top of a band
+        visible: planetDot.visible
+        readonly property real r: root.px(root.model.orbitAu || 0)
+        width: 11; height: 11; radius: 5.5
+        color: "transparent"; border.width: 1; border.color: root.alpha(0.6)
+        x: root.cx + r * Math.cos(root.angle) - 5.5
+        y: root.cy + r * Math.sin(root.angle) - 5.5
+    }
+
+    // labels
+    Text {
+        id: hostLabel
+        anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 6
+        width: Math.min(implicitWidth, root.width * 0.42); elide: Text.ElideRight
+        visible: root.planet !== null
+        text: root.planet ? root.planet.hostname : ""
+        color: root.ink; opacity: 0.85; font.family: root.fontFamily; font.pixelSize: 12
+    }
+    Text {
+        anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 6
+        width: Math.min(implicitWidth, root.width - hostLabel.width - 24); elide: Text.ElideRight
+        horizontalAlignment: Text.AlignRight
+        visible: root.planet !== null && root.model.orbitAu !== null
+        text: root.planet ? root.planet.pl_name + " \u00b7 " + F.fmtAu(root.model.orbitAu)
+              + (root.model.orbitSource === "insol" ? " (from starlight)" : "") + (root.orbitInset ? " \u00b7 orbit drawn wider" : "") : ""
+        color: root.ink; opacity: 0.7; font.family: root.fontFamily; font.pixelSize: 11
+    }
+    Text {
+        anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 6
+        visible: root.model.hz !== null
+        text: "Goldilocks zone"
+        color: root.ink; opacity: 0.5; font.family: root.fontFamily; font.pixelSize: 10
+    }
+    Column {
+        anchors.right: parent.right; anchors.rightMargin: 6
+        anchors.bottom: parent.bottom; anchors.bottomMargin: 6
+        spacing: 1
+        visible: root.planet !== null
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: root.hzLabel !== ""
+            text: root.hzLabel; color: root.ink; opacity: 0.7; font.family: root.fontFamily; font.pixelSize: 11
+        }
+        Text {
+            anchors.horizontalCenter: parent.horizontalCenter
+            visible: root.orbitLabel !== ""
+            text: root.orbitLabel; color: root.ink; opacity: 0.7; font.family: root.fontFamily; font.pixelSize: 11
+        }
+    }
+    Text {
+        anchors.centerIn: parent
+        visible: root.planet === null
+        text: "no planet selected"; color: root.ink; opacity: 0.5; font.family: root.fontFamily; font.pixelSize: 11
+    }
+}

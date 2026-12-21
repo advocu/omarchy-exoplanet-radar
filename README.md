@@ -1,0 +1,71 @@
+# Exoplanet Radar
+
+A bar widget for Omarchy that tracks confirmed exoplanets from the official NASA Exoplanet Archive (`pscomppars`).
+
+![Exoplanet Radar preview](preview.png)
+
+## What it shows
+
+- **Bar pill:** A tiny star-and-ring vector icon with the count of confirmed non-disputed exoplanets, plus a small dot when newly published planets arrive since the last time you opened the panel.
+- **Orbit map:** A moving vector diagram of the selected planet's host star, its habitable (Goldilocks) zone band, and its orbit drawn from real archive values. Orbit motion is **stylized** (one full loop every ~6–14 seconds based on orbital period so you can see it move smoothly) and pauses automatically after 20 seconds of idle time or when you close the panel.
+- **Three pages** (always opens on page 1):
+  1. **Latest** — newest discovery publications first, with a `NEW` tag for planets added after the bundled snapshot.
+  2. **Goldilocks** — planets with a `YES` or `MAYBE` Goldilocks badge, closest first.
+  3. **Closest** — nearest exoplanets to Earth in light-years (ly).
+
+All distances are shown in **light-years (ly)** only. Missing archive fields are shown as `—`, never `0`. Disputed planets (`pl_controv_flag == 1`) are hidden; exact archive and excluded counts are recorded in `DATA-CREDITS.md`.
+
+## What "Goldilocks" means (and does not mean)
+
+For every planet, Exoplanet Radar shows a transparent three-point checklist:
+
+1. **Zone (starlight):** Kopparapu et al. (2013/2014) conservative and optimistic habitable-zone boundaries from stellar temperature and starlight (`pl_insol`, or estimated from equilibrium temperature when `pl_insol` is missing).
+2. **Rocky (size):** Planet radius `≤ 1.6 R⊕` is marked likely rocky (Rogers 2015), `1.6–2.0 R⊕` transitional, and `> 2.0 R⊕` likely gas/ice envelope.
+3. **Temperate (temperature):** Equilibrium temperature between `175 K` and `320 K` (assuming no atmosphere).
+
+Badges:
+- **YES** — conservative zone + rocky + temperate (or temperature unknown)
+- **MAYBE** — conservative or optimistic zone + rocky or transitional, but not all YES checks
+- **NO** — outside the optimistic zone or radius `> 2.0 R⊕`
+- **?** — zone or size unknown
+
+**Caveat:** "Goldilocks" means a planet *could* hold liquid water on its surface if it has the right atmosphere. It is **not** proof of life or habitability.
+
+## Daily refresh and offline fallback
+
+- **Bundled snapshot:** Ships with a verified offline snapshot (`exoplanets-data-1..4.js`), so the widget opens instantly even with no internet connection.
+- **Once-a-day update:** When you open the panel and the cache is missing or older than `refreshHours` (default `24` hours), `update_catalog.py` runs in the background (Python 3 standard library only, no third-party packages). It never blocks drawing.
+- **Safe cache:** Downloads are capped, validated, and written atomically to `~/.cache/omarchy/exoplanet-radar/catalog.json` (respecting `XDG_CACHE_HOME`). If you are offline or the NASA API fails, the widget keeps your last good cache (or falls back to the bundled snapshot) and shows the status in the header:
+  - `NASA Exoplanet Archive · updated 3 h ago`
+  - `cached 2 d ago (offline)`
+  - `snapshot 21 Dec 2026`
+
+## Keyboard shortcuts & controls
+
+| Input | Action |
+|---|---|
+| Left-click bar pill | Open / close panel |
+| Middle-click bar pill | Force refresh now |
+| `1` / `2` / `3` | Switch between Latest, Goldilocks, Closest |
+| `↑` / `↓` or `j` / `k` | Select previous / next planet |
+| `PageUp` / `PageDown` / `Home` | Jump 10 rows / jump to top |
+| `Enter` | Expand / collapse planet details |
+| `g` | Toggle hologram accent |
+| `r` | Force refresh now |
+| `Esc` | Close details, then close panel |
+
+## Settings
+
+| Key | Default | Meaning |
+|---|---|---|
+| `refreshHours` | `24` | Auto-refresh interval in hours (1–168) |
+| `showNewBadges` | `true` | Show `NEW` tags and bar dot for recently added planets |
+| `hologram` | `false` | Start in hologram accent mode |
+
+## Install (Omarchy)
+
+Copy this plugin folder into your Omarchy plugins directory (for example `~/.config/omarchy/plugins/exoplanet-radar/`), then enable **Exoplanet Radar** in your Omarchy bar settings.
+
+## Data credits & license
+
+All planet data comes from the NASA Exoplanet Archive (`pscomppars`). See `DATA-CREDITS.md` for full citations, retrieval date, and exact counts. Licensed under the MIT License (see `LICENSE`).

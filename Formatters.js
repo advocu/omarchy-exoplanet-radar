@@ -1,0 +1,329 @@
+.pragma library
+// Formatters.js — QML-side display formatting + data loading for Exoplanet Radar.
+// Mirrors scripts/units.py (blueprint section 10) and scripts/goldilocks.py (section 8).
+// Distances are shown in light-years only. Null shows an em dash, never 0.
+
+var NULL = "\u2014"
+var LY_PER_LEGACY_UNIT = 3.26156
+var EARTH_MASSES_PER_JUPITER = 317.8
+var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+function isNull(v) {
+    return v === null || v === undefined || (typeof v === "number" && isNaN(v))
+}
+
+function _group(intPart) {
+    return intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+}
+
+// Python-style fixed formatting with thousands separators.
+// Rounds half to even on the exact binary value of the double, like Python's format().
+// (JS toFixed rounds halves away from zero, e.g. 62.25 -> "62.3" vs Python "62.2".)
+// Big integers are decimal strings; no BigInt (not available in the QML JS engine).
+function _mulStrSmall(s, m) {
+    var out = "", carry = 0
+    for (var i = s.length - 1; i >= 0; i--) {
+        var t = Number(s.charAt(i)) * m + carry
+        out = String(t % 10) + out
+        carry = Math.floor(t / 10)
+    }
+    while (carry > 0) { out = String(carry % 10) + out; carry = Math.floor(carry / 10) }
+    return out.replace(/^0+(?=\d)/, "")
+}
+function _addStr(a, b) {
+    var out = "", carry = 0, i = a.length - 1, j = b.length - 1
+    while (i >= 0 || j >= 0 || carry) {
+        var t = (i >= 0 ? Number(a.charAt(i)) : 0) + (j >= 0 ? Number(b.charAt(j)) : 0) + carry
+        out = String(t % 10) + out
+        carry = Math.floor(t / 10); i--; j--
+    }
+    return out.replace(/^0+(?=\d)/, "")
+}
+function _addOne(s) {
+    var a = s.split(""), i = a.length - 1
+    while (i >= 0 && a[i] === "9") { a[i] = "0"; i-- }
+    if (i < 0) return "1" + a.join("")
+    a[i] = String(Number(a[i]) + 1)
+    return a.join("")
+}
+function _cmpStr(a, b) {
+    a = a.replace(/^0+(?=\d)/, ""); b = b.replace(/^0+(?=\d)/, "")
+    if (a.length !== b.length) return a.length < b.length ? -1 : 1
+    return a < b ? -1 : a > b ? 1 : 0
+}
+// returns { q: floor(s / 2^k) as string, rem: s mod 2^k as string }
+function _divmodPow2(s, k) {
+    if (k <= 0) return { q: s, rem: "0" }
+    if (k > 20) {  // chunk so rem * 10 stays an exact integer (< 2^53)
+        var qr = _divmodPow2(s, k - 20), lo = _divmodPow2(qr.q, 20)
+        return { q: lo.q, rem: _addStr(_mulStrSmall(lo.rem, Math.pow(2, k - 20)), qr.rem) }
+    }
+    var q = "", rem = 0
+    var div = Math.pow(2, k)
+    for (var i = 0; i < s.length; i++) {
+        var cur = rem * 10 + Number(s.charAt(i))
+        q += String(Math.floor(cur / div))
+        rem = cur % div
+    }
+    return { q: q.replace(/^0+(?=\d)/, ""), rem: String(rem) }
+}
+
+function fixed(v, decimals) {
+    var neg = v < 0
+    var x = Math.abs(v)
+    var n
+    if (x === 0) n = "0"
+    else {
+        var buf = new ArrayBuffer(8), dv = new DataView(buf)
+        dv.setFloat64(0, x)
+        var hi = dv.getUint32(0), lo = dv.getUint32(4)
+        var exp = (hi >>> 20) & 0x7ff
+        var mant = (hi & 0xfffff) * 4294967296 + lo
+        var e2
+        if (exp === 0) e2 = -1074
+        else { mant += 4503599627370496; e2 = exp - 1075 }
+        // x * 10^decimals = mant * 2^(e2 + decimals) * 5^decimals
+        var s = String(mant)
+        for (var j = 0; j < decimals; j++) s = _mulStrSmall(s, 5)
+        var shift = e2 + decimals
+        if (shift >= 0) {
+            while (shift > 0) { var c = Math.min(shift, 20); s = _mulStrSmall(s, Math.pow(2, c)); shift -= c }
+            n = s
+        } else {
+            var k = -shift
+            var dm = _divmodPow2(s, k)
+            n = dm.q
+            if (k <= 50) {
+                var twice = Number(dm.rem) * 2, half = Math.pow(2, k)
+                if (twice > half || (twice === half && Number(n.slice(-1)) % 2 === 1)) n = _addOne(n)
+            } else {
+                var t2 = _mulStrSmall(dm.rem, 2), h2 = _pow2Str(k)
+                var cmp = _cmpStr(t2, h2)
+                if (cmp > 0 || (cmp === 0 && Number(n.slice(-1)) % 2 === 1)) n = _addOne(n)
+            }
+        }
+    }
+    while (n.length <= decimals) n = "0" + n
+    var ip = decimals > 0 ? n.slice(0, n.length - decimals) : n
+    var fp = decimals > 0 ? n.slice(n.length - decimals) : ""
+    return (neg ? "-" : "") + _group(ip) + (decimals > 0 ? "." + fp : "")   // keeps the "-0" Python shows for small negative values
+}
+function _pow2Str(k) { var s = "1"; while (k > 0) { var c = Math.min(k, 20); s = _mulStrSmall(s, Math.pow(2, c)); k -= c } return s }
+
+function legacyToLy(v) { return isNull(v) ? null : v * LY_PER_LEGACY_UNIT }
+
+function fmtLy(ly) {
+    if (isNull(ly)) return NULL
+    if (ly >= 1000000) return fixed(ly / 1000000, 2) + " Mly"
+    if (ly < 100) return fixed(ly, 1) + " ly"
+    return fixed(ly, 0) + " ly"
+}
+
+function fmtRadius(r) { return isNull(r) ? NULL : fixed(r, 2) + " R\u2295" }
+
+function fmtMass(m, prov) {
+    if (isNull(m)) return NULL
+    var s
+    if (m < 100) s = (m < 10 ? fixed(m, 2) : fixed(m, 1)) + " M\u2295"
+    else {
+        var mj = m / EARTH_MASSES_PER_JUPITER
+        s = (mj < 10 ? fixed(mj, 2) : fixed(mj, 1)) + " MJ"
+    }
+    if (prov === "Msini") s += " (min mass)"
+    return s
+}
+
+function fmtPeriod(d) {
+    if (isNull(d)) return NULL
+    if (d >= 730) { var y = d / 365.25; return (y < 100 ? fixed(y, 1) : fixed(y, 0)) + " yr" }
+    if (d < 10) return fixed(d, 2) + " d"
+    if (d < 1000) return fixed(d, 1) + " d"
+    return fixed(d, 0) + " d"
+}
+
+function fmtAu(au) {
+    if (isNull(au)) return NULL
+    if (au < 0.1) return fixed(au, 4) + " AU"
+    if (au < 10) return fixed(au, 3) + " AU"
+    return fixed(au, 2) + " AU"
+}
+
+function fmtTempK(k) { return isNull(k) ? NULL : fixed(k, 0) + " K" }
+function fmtTempC(k) { return isNull(k) ? NULL : fixed(k - 273, 0) + " \u00b0C" }
+function fmtTempDetail(k) { return isNull(k) ? NULL : fmtTempK(k) + " (" + fmtTempC(k) + ")" }
+
+function fmtInsol(s) {
+    if (isNull(s)) return NULL
+    return (s < 100 ? fixed(s, 2) : fixed(s, 0)) + " \u00d7 Earth"
+}
+
+function fmtInt(n) { return isNull(n) ? NULL : fixed(Math.trunc(n), 0) }
+function fmtText(s) { return s === null || s === undefined || s === "" ? NULL : String(s) }
+
+function fmtPubdate(ym) {
+    if (!ym) return NULL
+    var p = String(ym).split("-")
+    var m = parseInt(p[1], 10)
+    if (p.length < 2 || !(m >= 0 && m <= 12)) return NULL
+    return (m === 0 ? MONTHS[11] : MONTHS[m - 1]) + " " + parseInt(p[0], 10)   // archive "YYYY-00" (month unknown): units.py shows Dec
+}
+
+function fmtDate(ymd) {  // "2026-12-21" -> "21 Dec 2026"
+    if (!ymd) return NULL
+    var p = String(ymd).split("-")
+    var m = parseInt(p[1], 10)
+    if (p.length < 3 || !(m >= 1 && m <= 12)) return fmtPubdate(ymd)
+    return parseInt(p[2], 10) + " " + MONTHS[m - 1] + " " + parseInt(p[0], 10)
+}
+
+// ---------------------------------------------------------------- habitable zone (Kopparapu 2013/2014)
+var KOPPARAPU = {
+    recent_venus:       [1.776, 2.136e-4, 2.533e-8, -1.332e-11, -3.097e-15],
+    runaway_greenhouse: [1.107, 1.332e-4, 1.580e-8, -8.308e-12, -1.931e-15],
+    maximum_greenhouse: [0.356, 6.171e-5, 1.698e-9, -3.198e-12, -5.575e-16],
+    early_mars:         [0.320, 5.547e-5, 1.681e-9, -3.207e-12, -5.447e-16]
+}
+var TEFF_MIN = 2600.0, TEFF_MAX = 7200.0
+
+function sEff(limit, teff) {
+    var c = KOPPARAPU[limit], t = teff - 5780.0
+    return c[0] + c[1] * t + c[2] * t * t + c[3] * t * t * t + c[4] * t * t * t * t
+}
+
+// Habitable-zone edge radii in AU, or null when st_lum or st_teff is missing.
+function hzRadii(st_lum, st_teff) {
+    if (isNull(st_lum) || isNull(st_teff)) return null
+    var L = Math.pow(10, st_lum)
+    var used = Math.min(Math.max(st_teff, TEFF_MIN), TEFF_MAX)
+    function a(limit) { return Math.sqrt(L / sEff(limit, used)) }
+    return {
+        luminosity: L,
+        optInner: a("recent_venus"), consInner: a("runaway_greenhouse"),
+        consOuter: a("maximum_greenhouse"), optOuter: a("early_mars"),
+        teffUsed: used, approx: used !== st_teff
+    }
+}
+
+// Orbit size in AU: pl_orbsmax, else sqrt(L / pl_insol), else null.
+function orbitAu(p) {
+    if (!p) return { au: null, source: null }
+    if (!isNull(p.pl_orbsmax)) return { au: p.pl_orbsmax, source: "orbsmax" }
+    if (!isNull(p.st_lum) && !isNull(p.pl_insol) && p.pl_insol > 0)
+        return { au: Math.sqrt(Math.pow(10, p.st_lum) / p.pl_insol), source: "insol" }
+    return { au: null, source: null }
+}
+
+// ---------------------------------------------------------------- Goldilocks checklist text
+function mark(kind) {  // "yes" | "part" | "no" | "unknown"
+    return kind === "yes" ? "+" : kind === "part" ? "~" : kind === "no" ? "x" : "?"   // ASCII: check/cross glyphs missing in common monospace fonts
+}
+
+function checklist(p) {
+    if (!p) return []
+    var z = p.hzZone, tags = []
+    if (p.insolEstimated) tags.push("estimated")
+    if (p.teffApprox) tags.push("approx")
+    var zoneText = z === "conservative" ? "conservative zone" : z === "optimistic" ? "optimistic zone only"
+                 : z === "outside" ? "outside zone" : "unknown"
+    var zv = isNull(p.insolUsed) ? "" : fmtInsol(p.insolUsed)
+    var zone = { label: "Zone", mark: mark(z === "conservative" ? "yes" : z === "optimistic" ? "part" : z === "outside" ? "no" : "unknown"),
+                 text: zoneText + (zv ? " \u00b7 " + zv : "") + (tags.length ? " (" + tags.join(", ") + ")" : "") }
+    var s = p.sizeClass
+    var rocky = { label: "Rocky", mark: mark(s === "rocky" ? "yes" : s === "transitional" ? "part" : s === "large" ? "no" : "unknown"),
+                  text: (s === "rocky" ? "likely rocky" : s === "transitional" ? "transitional" : s === "large" ? "likely gas/ice" : "unknown")
+                        + (isNull(p.pl_rade) ? "" : " \u00b7 " + fmtRadius(p.pl_rade)) }
+    var t = p.tempClass
+    var temp = { label: "Temperate", mark: mark(t === "temperate" ? "yes" : t === "not temperate" ? "no" : "unknown"),
+                 text: (t === "temperate" ? "temperate" : t === "not temperate" ? "not temperate" : "unknown")
+                       + (isNull(p.pl_eqt) ? "" : " \u00b7 " + fmtTempK(p.pl_eqt)) }
+    return [zone, rocky, temp]
+}
+
+function checklistShort(p) {  // page 2: "Z \u2713 R \u2713 T \u2713"
+    var c = checklist(p)
+    return c.length ? "Z " + c[0].mark + "  R " + c[1].mark + "  T " + c[2].mark : ""
+}
+
+var CAVEAT = "Goldilocks = could have liquid water on the surface if it has the right atmosphere; not proof of life."
+
+// ---------------------------------------------------------------- data loading
+var BOOLS = { insolEstimated: 1, teffApprox: 1, "new": 1 }
+
+function _distKey(a, b) {
+    var an = isNull(a.distLy), bn = isNull(b.distLy)
+    if (an !== bn) return an ? 1 : -1
+    if (!an && a.distLy !== b.distLy) return a.distLy - b.distLy
+    return a.pl_name < b.pl_name ? -1 : a.pl_name > b.pl_name ? 1 : 0
+}
+
+// Same orders as scripts/update_catalog.py (used when a live catalog has no pages).
+function computePages(planets) {
+    var idx = planets.map(function (_, i) { return i })
+    var latest = idx.slice().sort(function (i, j) { return planets[i].pl_name < planets[j].pl_name ? -1 : planets[i].pl_name > planets[j].pl_name ? 1 : 0 })
+    latest = stableDesc(latest, function (i) { return planets[i].firstSeen || "" })
+    latest = stableDesc(latest, function (i) { return planets[i].disc_pubdate || "" })
+    var rank = { YES: 0, MAYBE: 1 }
+    var gold = idx.filter(function (i) { return planets[i].goldilocks in rank })
+    gold.sort(function (i, j) {
+        if (rank[planets[i].goldilocks] !== rank[planets[j].goldilocks]) return rank[planets[i].goldilocks] - rank[planets[j].goldilocks]
+        return _distKey(planets[i], planets[j])
+    })
+    var closest = idx.filter(function (i) { return !isNull(planets[i].distLy) })
+    closest.sort(function (i, j) { return planets[i].distLy !== planets[j].distLy ? planets[i].distLy - planets[j].distLy
+        : planets[i].pl_name < planets[j].pl_name ? -1 : planets[i].pl_name > planets[j].pl_name ? 1 : 0 })
+    return { latest: latest, goldilocks: gold, closest: closest }
+}
+function stableDesc(arr, key) {  // stable sort by key descending (like Python's stable sort)
+    return arr.map(function (v, k) { return [v, k] }).sort(function (a, b) {
+        var ka = key(a[0]), kb = key(b[0])
+        if (ka !== kb) return ka < kb ? 1 : -1
+        return a[1] - b[1]
+    }).map(function (x) { return x[0] })
+}
+
+function _hostIndex(planets) {
+    var h = ({})
+    for (var i = 0; i < planets.length; i++) {
+        var k = planets[i].hostname
+        if (!h[k]) h[k] = []
+        h[k].push(i)
+    }
+    return h
+}
+
+function _finish(meta, planets, pages, kind) {
+    if (!pages || !pages.latest) pages = computePages(planets)
+    return { meta: meta || ({}), planets: planets, pages: pages, byHost: _hostIndex(planets), kind: kind }
+}
+
+// Live / cached catalog.json (object or JSON text): {meta..., planets:[{...}]}.
+function fromCatalog(cat) {
+    if (typeof cat === "string") cat = JSON.parse(cat)
+    if (!cat || !Array.isArray(cat.planets)) throw new Error("catalog has no planets")
+    var planets = cat.planets.filter(function (p) { return p.pl_controv_flag !== 1 })
+    var meta = ({})
+    for (var k in cat) if (k !== "planets" && k !== "pages") meta[k] = cat[k]
+    return _finish(meta, planets, cat.pages, cat.kind || "cache")
+}
+
+// Bundled shards: array of shard modules [{meta, columns, dictColumns, dicts, pages, shardIndex, rowOffset, rows}].
+function fromShards(shards) {
+    var list = Array.prototype.slice.call(shards).sort(function (a, b) { return a.shardIndex - b.shardIndex })
+    var head = list[0]
+    var planets = []
+    for (var s = 0; s < list.length; s++) {
+        var sh = list[s]
+        if (sh.rowOffset !== planets.length) throw new Error("shard gap at " + sh.shardIndex)
+        for (var r = 0; r < sh.rows.length; r++) {
+            var row = sh.rows[r], p = ({})
+            for (var c = 0; c < head.columns.length; c++) {
+                var col = head.columns[c], v = row[c]
+                if (head.dictColumns.indexOf(col) >= 0 && v !== null) v = head.dicts[col][v]
+                if (BOOLS[col]) v = !!v
+                p[col] = v
+            }
+            planets.push(p)
+        }
+    }
+    return _finish(head.meta, planets, head.pages, "snapshot")
+}
