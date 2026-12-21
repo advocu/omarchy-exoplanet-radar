@@ -9,7 +9,7 @@ var EARTH_MASSES_PER_JUPITER = 317.8
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 function isNull(v) {
-    return v === null || v === undefined || (typeof v === "number" && isNaN(v))
+    return v === null || v === undefined || (typeof v === "number" && !isFinite(v))   // null, NaN, +/-Infinity
 }
 
 function _group(intPart) {
@@ -115,7 +115,7 @@ function legacyToLy(v) { return isNull(v) ? null : v * LY_PER_LEGACY_UNIT }
 function fmtLy(ly) {
     if (isNull(ly)) return NULL
     if (ly >= 1000000) return fixed(ly / 1000000, 2) + " Mly"
-    if (ly < 100) return fixed(ly, 1) + " ly"
+    if (ly < 100 && Number(fixed(ly, 1)) < 100) return fixed(ly, 1) + " ly"   // 99.95 rounds to "100 ly", not "100.0 ly"
     return fixed(ly, 0) + " ly"
 }
 
@@ -160,12 +160,32 @@ function fmtInsol(s) {
 function fmtInt(n) { return isNull(n) ? NULL : fixed(Math.trunc(n), 0) }
 function fmtText(s) { return s === null || s === undefined || s === "" ? NULL : String(s) }
 
+// Checklist insolation: "1.08 × Earth starlight" (clearer than "× Earth"). Not part of units.py.
+function fmtInsolStarlight(s) { return isNull(s) ? NULL : fmtInsol(s) + " starlight" }
+
+// Short column labels so table columns do not elide aggressively.
+var FACILITY_SHORT = {
+    "European Space Agency (ESA) Gaia Satellite": "ESA Gaia",
+    "Multiple Observatories": "Multiple",
+    "Multiple Facilities": "Multiple",
+    "Transiting Exoplanet Survey Satellite (TESS)": "TESS"
+}
+function fmtFacility(s) {
+    if (s === null || s === undefined || s === "") return NULL
+    return FACILITY_SHORT[s] || String(s)
+}
+function fmtClass(s) {
+    if (s === null || s === undefined || s === "") return NULL
+    return s === "Sub-Neptune/Neptune" ? "Sub-Neptune" : String(s)
+}
+
 function fmtPubdate(ym) {
     if (!ym) return NULL
     var p = String(ym).split("-")
     var m = parseInt(p[1], 10)
     if (p.length < 2 || !(m >= 0 && m <= 12)) return NULL
-    return (m === 0 ? MONTHS[11] : MONTHS[m - 1]) + " " + parseInt(p[0], 10)   // archive "YYYY-00" (month unknown): units.py shows Dec
+    if (m === 0) return String(parseInt(p[0], 10))   // archive "YYYY-00" means month unknown -> "YYYY"
+    return MONTHS[m - 1] + " " + parseInt(p[0], 10)
 }
 
 function fmtDate(ymd) {  // "2026-12-21" -> "21 Dec 2026"
@@ -225,17 +245,17 @@ function checklist(p) {
     if (p.teffApprox) tags.push("approx")
     var zoneText = z === "conservative" ? "conservative zone" : z === "optimistic" ? "optimistic zone only"
                  : z === "outside" ? "outside zone" : "unknown"
-    var zv = isNull(p.insolUsed) ? "" : fmtInsol(p.insolUsed)
+    var zv = isNull(p.insolUsed) ? "" : fmtInsolStarlight(p.insolUsed)
     var zone = { label: "Zone", mark: mark(z === "conservative" ? "yes" : z === "optimistic" ? "part" : z === "outside" ? "no" : "unknown"),
                  text: zoneText + (zv ? " \u00b7 " + zv : "") + (tags.length ? " (" + tags.join(", ") + ")" : "") }
     var s = p.sizeClass
     var rocky = { label: "Rocky", mark: mark(s === "rocky" ? "yes" : s === "transitional" ? "part" : s === "large" ? "no" : "unknown"),
                   text: (s === "rocky" ? "likely rocky" : s === "transitional" ? "transitional" : s === "large" ? "likely gas/ice" : "unknown")
-                        + (isNull(p.pl_rade) ? "" : " \u00b7 " + fmtRadius(p.pl_rade)) }
+                        + (isNull(p.pl_rade) ? "" : " \u00b7 " + fmtRadius(p.pl_rade) + " (Earth radii)") }
     var t = p.tempClass
     var temp = { label: "Temperate", mark: mark(t === "temperate" ? "yes" : t === "not temperate" ? "no" : "unknown"),
                  text: (t === "temperate" ? "temperate" : t === "not temperate" ? "not temperate" : "unknown")
-                       + (isNull(p.pl_eqt) ? "" : " \u00b7 " + fmtTempK(p.pl_eqt)) }
+                       + (isNull(p.pl_eqt) ? "" : " \u00b7 " + fmtTempDetail(p.pl_eqt)) }
     return [zone, rocky, temp]
 }
 
@@ -282,7 +302,7 @@ function stableDesc(arr, key) {  // stable sort by key descending (like Python's
 }
 
 function _hostIndex(planets) {
-    var h = ({})
+    var h = Object.create(null)
     for (var i = 0; i < planets.length; i++) {
         var k = planets[i].hostname
         if (!h[k]) h[k] = []
@@ -291,8 +311,16 @@ function _hostIndex(planets) {
     return h
 }
 
+function validPages(pages, n) {
+    if (!pages || !Array.isArray(pages.latest) || !Array.isArray(pages.goldilocks) || !Array.isArray(pages.closest)) return false
+    for (var k in { latest: 1, goldilocks: 1, closest: 1 })
+        for (var i = 0; i < pages[k].length; i++)
+            if (!(pages[k][i] >= 0 && pages[k][i] < n)) return false
+    return true
+}
+
 function _finish(meta, planets, pages, kind) {
-    if (!pages || !pages.latest) pages = computePages(planets)
+    if (!validPages(pages, planets.length)) pages = computePages(planets)
     return { meta: meta || ({}), planets: planets, pages: pages, byHost: _hostIndex(planets), kind: kind }
 }
 
@@ -300,16 +328,25 @@ function _finish(meta, planets, pages, kind) {
 function fromCatalog(cat) {
     if (typeof cat === "string") cat = JSON.parse(cat)
     if (!cat || !Array.isArray(cat.planets)) throw new Error("catalog has no planets")
-    var planets = cat.planets.filter(function (p) { return p.pl_controv_flag !== 1 })
+    var planets = cat.planets.filter(function (p) { return p && p.pl_controv_flag !== 1 })
+    var filtered = planets.length !== cat.planets.length
     var meta = ({})
     for (var k in cat) if (k !== "planets" && k !== "pages") meta[k] = cat[k]
-    return _finish(meta, planets, cat.pages, cat.kind || "cache")
+    // Precomputed pages are index-based: reuse them only if no disputed row was removed.
+    var pages = (!filtered && validPages(cat.pages, planets.length)) ? cat.pages : null
+    return _finish(meta, planets, pages, cat.kind || "cache")
 }
 
 // Bundled shards: array of shard modules [{meta, columns, dictColumns, dicts, pages, shardIndex, rowOffset, rows}].
 function fromShards(shards) {
-    var list = Array.prototype.slice.call(shards).sort(function (a, b) { return a.shardIndex - b.shardIndex })
+    var list = Array.prototype.slice.call(shards).filter(function (s) { return !!s })
+        .sort(function (a, b) { return a.shardIndex - b.shardIndex })
+    if (!list.length) throw new Error("no shards")
     var head = list[0]
+    if (list.length !== head.shardCount) throw new Error("shard count " + list.length + " != " + head.shardCount)
+    for (var q = 0; q < list.length; q++)
+        if (list[q].shardIndex !== q + 1 || list[q].shardCount !== head.shardCount)
+            throw new Error("shard index gap at position " + (q + 1))
     var planets = []
     for (var s = 0; s < list.length; s++) {
         var sh = list[s]
@@ -325,5 +362,8 @@ function fromShards(shards) {
             planets.push(p)
         }
     }
+    var kept = head.meta && head.meta.counts ? head.meta.counts.kept : null
+    if (typeof kept === "number" && planets.length !== kept)
+        throw new Error("planet count " + planets.length + " != kept " + kept)
     return _finish(head.meta, planets, head.pages, "snapshot")
 }

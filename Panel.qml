@@ -7,7 +7,6 @@ import QtQuick
 import Quickshell
 import Quickshell.Wayland
 import Quickshell.Io
-import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "." as Local
@@ -35,7 +34,7 @@ Panel {
     readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
     readonly property color background: Commons.Color.background
     readonly property color accent: Commons.Color.accent || "#7fd4d4"
-    readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
+    readonly property string fontFamily: bar ? bar.fontFamily : Commons.Style.font.family
 
     // ---- settings (manifest barWidget.defaults / schema)
     function _bool(v, fallback) {
@@ -78,7 +77,7 @@ Panel {
 
     // ---- cache paths & data models (fresh cache -> older valid cache -> bundled snapshot)
     readonly property string cacheDir: (Quickshell.env("XDG_CACHE_HOME") || (Quickshell.env("HOME") + "/.cache")) + "/omarchy/exoplanet-radar"
-    readonly property string pluginDir: Qt.resolvedUrl(".").toString().replace("file://", "")
+    readonly property string pluginDir: decodeURIComponent(Qt.resolvedUrl(".").toString().replace("file://", ""))
 
     property var snapshotModel: null
     property var cachedModel: null
@@ -118,6 +117,11 @@ Panel {
         return days + " d"
     }
 
+    // Label rules (v1.0.1): while a refresh runs -> "refreshing".
+    // After a failed refresh: cache still within refreshHours -> "NASA Exoplanet Archive · updated 2 h ago · refresh failed"
+    //                        cache older than refreshHours    -> "cached 2 d ago (offline)"
+    // Otherwise a valid cache -> "NASA Exoplanet Archive · updated 3 h ago"; no valid cache -> "snapshot 21 Dec 2026".
+    readonly property bool refreshFailed: root.statusResult === "error" || root.statusError !== ""
     readonly property string statusText: {
         if (refreshProc.running) {
             if (root.cachedModel && isFinite(root.cacheFetchedMs)) {
@@ -127,10 +131,12 @@ Panel {
             return "NASA Exoplanet Archive · refreshing…"
         }
         if (root.cachedModel && isFinite(root.cacheFetchedMs)) {
-            var age = root._formatAge(root.now - root.cacheFetchedMs)
+            var ageMs = root.now - root.cacheFetchedMs
+            var age = root._formatAge(ageMs)
             var agePhrase = age === "just now" ? "just now" : (age + " ago")
-            if (root.statusResult === "error" || root.statusError !== "") {
-                return "cached " + agePhrase + " (offline)"
+            if (root.refreshFailed) {
+                if (ageMs >= root.refreshHours * 3600000) return "cached " + agePhrase + " (offline)"
+                return "NASA Exoplanet Archive · updated " + agePhrase + " · refresh failed"
             }
             return "NASA Exoplanet Archive · updated " + agePhrase
         }
@@ -147,9 +153,13 @@ Panel {
         if (!Array.isArray(raw.planets) || raw.planets.length < 6000) return false
         if (typeof raw.fetchedAt !== "string" || !isFinite(Date.parse(raw.fetchedAt))) return false
         if (!raw.counts || typeof raw.counts.kept !== "number" || raw.counts.kept < 6000) return false
-        var first = raw.planets[0], last = raw.planets[raw.planets.length - 1]
-        if (!first || typeof first.pl_name !== "string" || first.pl_name.length === 0) return false
-        if (!last || typeof last.pl_name !== "string" || last.pl_name.length === 0) return false
+        if (raw.counts.kept !== raw.planets.length) return false
+        // Every row (not only the first and last) must be an object with a non-empty pl_name.
+        for (var i = 0; i < raw.planets.length; i++) {
+            var row = raw.planets[i]
+            if (typeof row !== "object" || row === null || Array.isArray(row)) return false
+            if (typeof row.pl_name !== "string" || row.pl_name.length === 0) return false
+        }
         return true
     }
 
@@ -169,6 +179,8 @@ Panel {
             root.cachedModel = model
             root.cacheFetchedMs = Date.parse(raw.fetchedAt)
             root.cacheFetchedIso = raw.fetchedAt
+            // A refresh that finishes while the panel is open is seen right away: no bar dot.
+            if (root.opened) root._markOpenedSeen()
         } catch (e2) {
             console.warn("exoplanetradar: failed to build catalog model:", e2)
             root.cachedModel = null
@@ -182,8 +194,15 @@ Panel {
         var d = null
         try { d = JSON.parse(txt) } catch (e) { return }
         if (!d || typeof d !== "object") return
-        root.statusResult = typeof d.result === "string" ? d.result : ""
-        root.statusError = d.ok === false ? String(d.error || "offline") : ""
+        // A failure the panel saw itself (python3 missing, watchdog timeout, crash) may leave an older
+        // ok status.json on disk; keep the panel's failure until a run succeeds or status.json says error.
+        if (d.ok === false) {
+            root.statusResult = "error"
+            root.statusError = String(d.error || "refresh failed")
+        } else if (!(root.statusResult === "error" && root.statusError !== "")) {
+            root.statusResult = typeof d.result === "string" ? d.result : ""
+            root.statusError = ""
+        }
     }
 
     Component.onCompleted: {
@@ -241,20 +260,50 @@ Panel {
     }
 
     function runUpdate(force) {
-        if (refreshProc.running) return false
+        if (refreshProc.running || root._refreshActive) return false
         var args = ["python3", "update_catalog.py", "--cache-dir", root.cacheDir, "--max-age-hours", String(root.refreshHours)]
         if (force) args.push("--force")
         refreshProc.command = args
+        root._refreshActive = true
+        root._procStarted = false
+        root.refreshLine = ""
+        refreshErrText = ""
         refreshProc.running = true
+        refreshWatchdog.restart()
         return true
     }
 
     function manualRefresh() {
         var t = Date.now()
-        if (refreshProc.running) return false
+        if (refreshProc.running || root._refreshActive) return false
         if (t - root._lastManualMs < 10000) return false
         root._lastManualMs = t
         return root.runUpdate(true)
+    }
+
+    // One result per run: OK -> reload cache; anything else (ERROR line, crash, python3 missing,
+    // 90 s watchdog) -> mark failed. Clears the running state so later refreshes are never wedged.
+    property bool _refreshActive: false
+    property string refreshErrText: ""
+    function _finishRefresh(ok, line) {
+        if (!root._refreshActive) return
+        root._refreshActive = false
+        refreshWatchdog.stop()
+        refreshKillTimer.stop()
+        root.refreshLine = line
+        root.now = Date.now()
+        if (ok) {
+            root.statusResult = ""
+            root.statusError = ""
+            catalogFile.reload()
+            statusFile.reload()
+        } else {
+            root.statusResult = "error"
+            root.statusError = line || "refresh failed"
+            console.warn("exoplanetradar: refresh failed:", root.statusError)
+            statusFile.reload()
+            catalogFile.reload()
+        }
     }
 
     Process {
@@ -262,21 +311,69 @@ Panel {
         running: false
         workingDirectory: root.pluginDir
         stdout: StdioCollector {
+            id: refreshOut
             onStreamFinished: {
                 var line = text.trim().split("\n").pop() || ""
                 root.refreshLine = line
-                root.now = Date.now()
-                if (line.indexOf("OK ") === 0) {
-                    root.statusError = ""
-                    catalogFile.reload()
-                    statusFile.reload()
-                } else {
-                    root.statusResult = "error"
-                    root.statusError = line || "refresh failed"
-                    statusFile.reload()
-                }
             }
         }
+        stderr: StdioCollector {
+            id: refreshErr
+            onStreamFinished: root.refreshErrText = text.trim().split("\n").pop() || ""
+        }
+    }
+
+    // End of a run is detected from runningChanged (Quickshell's exited signal uses a QProcess
+    // enum that the lint types lack, and it is not emitted when python3 fails to start).
+    // After the process stops, wait briefly for the stdout/stderr collectors, then judge the run:
+    // "OK ..." line -> success; otherwise failed. Never started -> python3 missing.
+    property bool _procStarted: false
+    Connections {
+        target: refreshProc
+        function onStarted() { root._procStarted = true }
+        function onRunningChanged() {
+            if (!refreshProc.running && root._refreshActive) refreshSettle.restart()
+        }
+    }
+    Timer {
+        id: refreshSettle
+        interval: 250
+        repeat: false
+        onTriggered: {
+            if (!root._refreshActive || refreshProc.running) return
+            if (!root._procStarted) { root._finishRefresh(false, "refresh failed: could not start python3"); return }
+            var line = refreshOut.text.trim().split("\n").pop() || ""
+            var err = refreshErr.text.trim().split("\n").pop() || ""
+            // update_catalog.py prints exactly one line: "OK ..." (exit 0) or "ERROR ..." (exit 1).
+            if (line.indexOf("OK ") === 0) root._finishRefresh(true, line)
+            else root._finishRefresh(false, line.indexOf("ERROR") === 0 ? line : (err || "refresh failed"))
+        }
+    }
+
+    // Watchdog: a hung refresh (e.g. stalled network read) is stopped after 90 s.
+    Timer {
+        id: refreshWatchdog
+        interval: 90000
+        repeat: false
+        onTriggered: {
+            if (!root._refreshActive) return
+            console.warn("exoplanetradar: refresh timed out after 90 s, stopping it")
+            if (refreshProc.running) {
+                refreshProc.running = false   // SIGTERM
+                refreshKillTimer.restart()    // SIGKILL if it ignores SIGTERM
+            }
+            root._refreshActive = false
+            root.statusResult = "error"
+            root.statusError = "refresh timed out"
+            root.now = Date.now()
+            statusFile.reload()
+        }
+    }
+    Timer {
+        id: refreshKillTimer
+        interval: 5000
+        repeat: false
+        onTriggered: if (refreshProc.running) refreshProc.signal(9)
     }
 
     // Minute clock for status age label, only active while the panel is open.
@@ -286,6 +383,31 @@ Panel {
         repeat: true
         running: root.opened
         onTriggered: root.now = Date.now()
+    }
+
+    // Closed-panel daily refresh: once at shell start (after the cache files load) and then
+    // every hour, so the bar count and NEW dot update even while the panel stays closed.
+    // update_catalog.py itself skips when the cache is younger than refreshHours.
+    function _backgroundRefreshCheck(why) {
+        root.now = Date.now()
+        if (root.cacheNeedsRefresh() && !refreshProc.running && !root._refreshActive) {
+            root._lastAutoTryMs = root.now
+            root.runUpdate(false)
+        }
+    }
+    Timer {
+        id: startupRefresh
+        interval: 5000
+        repeat: false
+        running: true
+        onTriggered: root._backgroundRefreshCheck("startup")
+    }
+    Timer {
+        id: hourlyRefresh
+        interval: 3600000
+        repeat: true
+        running: true
+        onTriggered: root._backgroundRefreshCheck("hourly")
     }
 
     onOpenedChanged: {
@@ -334,8 +456,8 @@ Panel {
     Item {
         id: button
         anchors.fill: parent
-        implicitWidth: Math.max(Style.bar.statusSlot, barContent.implicitWidth + 10)
-        implicitHeight: Math.max(Style.bar.statusSlot, barContent.implicitHeight)
+        implicitWidth: Math.max(Commons.Style.bar.statusSlot, barContent.implicitWidth + 10)
+        implicitHeight: Math.max(Commons.Style.bar.statusSlot, barContent.implicitHeight)
 
         Local.BarWidget {
             id: barContent
@@ -358,8 +480,8 @@ Panel {
         bar: root.bar
         open: root.opened
         focusTarget: body
-        contentWidth: panel.fittedContentWidth(Style.space(560))
-        contentHeight: panel.fittedContentHeight(Style.space(560), Style.space(760))
+        contentWidth: panel.fittedContentWidth(Commons.Style.space(560))
+        contentHeight: panel.fittedContentHeight(Commons.Style.space(560), Commons.Style.space(760))
 
         Item {
             id: panelContent
@@ -376,7 +498,7 @@ Panel {
                     if (dy > 0) body.handleKey(Qt.Key_Down, "")
                     else if (dy < 0) body.handleKey(Qt.Key_Up, "")
                 }
-                onActivateRequested: function(modifiers) { body.handleKey(Qt.Key_Return, "") }
+                onActivateRequested: body.handleKey(Qt.Key_Return, "")
                 onTextKey: function(t, modifiers) { body.handleKey(0, t) }
 
                 Local.ScopeView {

@@ -23,7 +23,7 @@ Item {
     property int orbitPeriodMs: 48000  // one stylised revolution of the selected planet
 
     // ---- state
-    readonly property color ink: holo ? "#4cb4ff" : fg
+    readonly property color ink: holo ? accent : fg   // holo uses the theme accent token
     property real angle: -Math.PI / 3  // selected planet's drawn angle (radians)
     property bool spinAwake: false
     readonly property bool moving: opened && spinAwake && model.orbitAu !== null
@@ -69,9 +69,19 @@ Item {
     readonly property real pxPerAu: model.maxAu > 0 ? (Math.min(width, height) / 2 - pad) / model.maxAu : 0
     // Linear AU scale, except orbits closer than insetAu are drawn at a small minimum
     // radius (still inside everything else) so the planet dot is not hidden by the star.
-    readonly property real insetAu: pxPerAu > 0 ? (model.starR + 13) / pxPerAu : 0
-    readonly property bool orbitInset: model.orbitAu !== null && model.orbitAu < insetAu
-    function px(au) { return au < insetAu ? (model.starR + 13) * Math.sqrt(Math.max(au, 0) / insetAu) : au * pxPerAu }
+    readonly property real minOrbitPx: model.starR + 8      // closest drawn orbit radius: clears the star and the planet dot
+    readonly property real insetAu: pxPerAu > 0 ? minOrbitPx / pxPerAu : 0
+    readonly property bool orbitInset: model.orbitAu !== null && model.orbitAu > 0 && px(model.orbitAu) > model.orbitAu * pxPerAu + 1e-9
+    function px(au) {
+        if (!(au > 0) || insetAu <= 0) return 0
+        if (au >= insetAu) return au * pxPerAu
+        return Math.max(minOrbitPx, minOrbitPx * Math.sqrt(au / insetAu))
+    }
+    readonly property bool anyInset: {
+        if (orbitInset) return true
+        for (var i = 0; i < model.sibs.length; i++) if (px(model.sibs[i].au) > model.sibs[i].au * pxPerAu + 1e-9) return true
+        return false
+    }
     readonly property string hzLabel: !planet ? "" : model.hz ? "" : "habitable zone unknown"
     readonly property string orbitLabel: !planet ? "" : model.orbitAu === null ? "orbit unknown" : ""
 
@@ -84,6 +94,7 @@ Item {
             hzAu: hz ? [hz.optInner, hz.consInner, hz.consOuter, hz.optOuter] : null,
             hzPx: hz ? [px(hz.optInner), px(hz.consInner), px(hz.consOuter), px(hz.optOuter)] : null,
             orbitAu: m.orbitAu, orbitSource: m.orbitSource, orbitPx: m.orbitAu === null ? null : px(m.orbitAu),
+        starR: m.starR, minOrbitPx: minOrbitPx, bands: [optBand.bandGeometry(), consBand.bandGeometry()],
             siblings: m.sibs.map(function (s) { return { name: s.name, au: s.au, px: px(s.au) } }),
             hzLabel: hzLabel, orbitLabel: orbitLabel, moving: moving, angle: angle
         }
@@ -123,28 +134,38 @@ Item {
     }
 
     // Habitable-zone bands: thick strokes centred between the band edges.
+    // Edges are converted to pixels first, so the nonlinear inset near the star cannot distort them.
     component Band: Shape {
+        id: band
         property real innerAu: 0
         property real outerAu: 0
         property real bandAlpha: 0.1
+        readonly property real innerPx: root.px(band.innerAu)
+        readonly property real outerPx: root.px(band.outerAu)
+        readonly property real midPx: (innerPx + outerPx) / 2
+        function bandGeometry() {
+            return { innerAu: innerAu, outerAu: outerAu, innerPx: innerPx, outerPx: outerPx,
+                     strokeWidth: bandPath.strokeWidth, radiusX: bandArc.radiusX, startX: bandPath.startX, cx: root.cx }
+        }
         anchors.fill: parent
         visible: root.planet !== null && root.model.hz !== null && root.pxPerAu > 0
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
+            id: bandPath
             strokeColor: root.alpha(band.bandAlpha); fillColor: "transparent"
-            strokeWidth: Math.max(0.5, root.px(band.outerAu - band.innerAu))
+            strokeWidth: Math.max(0.5, band.outerPx - band.innerPx)
             capStyle: ShapePath.FlatCap
-            startX: root.cx + root.px((band.innerAu + band.outerAu) / 2); startY: root.cy
+            startX: root.cx + band.midPx; startY: root.cy
             PathAngleArc {
+                id: bandArc
                 centerX: root.cx; centerY: root.cy
-                radiusX: root.px((band.innerAu + band.outerAu) / 2); radiusY: radiusX
+                radiusX: band.midPx; radiusY: radiusX
                 startAngle: 0; sweepAngle: 360
             }
         }
-        id: band
     }
-    Band { innerAu: root.model.hz ? root.model.hz.optInner : 0; outerAu: root.model.hz ? root.model.hz.optOuter : 0; bandAlpha: 0.08 }
-    Band { innerAu: root.model.hz ? root.model.hz.consInner : 0; outerAu: root.model.hz ? root.model.hz.consOuter : 0; bandAlpha: 0.2 }
+    Band { id: optBand; innerAu: root.model.hz ? root.model.hz.optInner : 0; outerAu: root.model.hz ? root.model.hz.optOuter : 0; bandAlpha: 0.08 }
+    Band { id: consBand; innerAu: root.model.hz ? root.model.hz.consInner : 0; outerAu: root.model.hz ? root.model.hz.consOuter : 0; bandAlpha: 0.2 }
 
     // host star (filled dot, gently scaled by st_rad, capped)
     Rectangle {
@@ -188,6 +209,7 @@ Item {
 
     // labels
     Text {
+        textFormat: Text.PlainText
         id: hostLabel
         anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 6
         width: Math.min(implicitWidth, root.width * 0.42); elide: Text.ElideRight
@@ -196,18 +218,20 @@ Item {
         color: root.ink; opacity: 0.85; font.family: root.fontFamily; font.pixelSize: 12
     }
     Text {
+        textFormat: Text.PlainText
         anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 6
         width: Math.min(implicitWidth, root.width - hostLabel.width - 24); elide: Text.ElideRight
         horizontalAlignment: Text.AlignRight
         visible: root.planet !== null && root.model.orbitAu !== null
         text: root.planet ? root.planet.pl_name + " \u00b7 " + F.fmtAu(root.model.orbitAu)
-              + (root.model.orbitSource === "insol" ? " (from starlight)" : "") + (root.orbitInset ? " \u00b7 orbit drawn wider" : "") : ""
+              + (root.model.orbitSource === "insol" ? " (from starlight)" : "") + (root.anyInset ? " \u00b7 orbit drawn wider" : "") : ""
         color: root.ink; opacity: 0.7; font.family: root.fontFamily; font.pixelSize: 11
     }
     Text {
+        textFormat: Text.PlainText
         anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 6
         visible: root.model.hz !== null
-        text: "Goldilocks zone"
+        text: "Goldilocks zone \u00b7 darker = conservative"
         color: root.ink; opacity: 0.5; font.family: root.fontFamily; font.pixelSize: 10
     }
     Column {
@@ -216,17 +240,20 @@ Item {
         spacing: 1
         visible: root.planet !== null
         Text {
+            textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             visible: root.hzLabel !== ""
             text: root.hzLabel; color: root.ink; opacity: 0.7; font.family: root.fontFamily; font.pixelSize: 11
         }
         Text {
+            textFormat: Text.PlainText
             anchors.horizontalCenter: parent.horizontalCenter
             visible: root.orbitLabel !== ""
             text: root.orbitLabel; color: root.ink; opacity: 0.7; font.family: root.fontFamily; font.pixelSize: 11
         }
     }
     Text {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         visible: root.planet === null
         text: "no planet selected"; color: root.ink; opacity: 0.5; font.family: root.fontFamily; font.pixelSize: 11

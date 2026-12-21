@@ -7,7 +7,7 @@ A bar widget for Omarchy that tracks confirmed exoplanets from the official NASA
 ## What it shows
 
 - **Bar pill:** A tiny star-and-ring vector icon with the count of confirmed non-disputed exoplanets, plus a small dot when newly published planets arrive since the last time you opened the panel.
-- **Orbit map:** A moving vector diagram of the selected planet's host star, its habitable (Goldilocks) zone band, and its orbit drawn from real archive values. Orbit motion is **stylized** (one full loop every ~6–14 seconds based on orbital period so you can see it move smoothly) and pauses automatically after 20 seconds of idle time or when you close the panel.
+- **Orbit map:** A moving vector diagram of the selected planet's host star, its habitable (Goldilocks) zone band, and its orbit drawn from real archive values. Orbit motion is **stylized** (every planet takes the same 48 seconds for one full loop, whatever its real orbital period, so you can see it move smoothly) and pauses automatically after 20 seconds of idle time or when you close the panel.
 - **Three pages** (always opens on page 1):
   1. **Latest** — newest discovery publications first, with a `NEW` tag for planets added after the bundled snapshot.
   2. **Goldilocks** — planets with a `YES` or `MAYBE` Goldilocks badge, closest first.
@@ -33,10 +33,13 @@ Badges:
 
 ## Daily refresh and offline fallback
 
+**Requirement:** daily auto-refresh runs `update_catalog.py`, which needs **Python 3** (standard library only, no extra packages). Omarchy includes Python 3. Without `python3`, the widget still works from the bundled snapshot or the last saved cache, and the header shows the snapshot/cached label.
+
 - **Bundled snapshot:** Ships with a verified offline snapshot (`exoplanets-data-1..4.js`), so the widget opens instantly even with no internet connection.
-- **Once-a-day update:** When you open the panel and the cache is missing or older than `refreshHours` (default `24` hours), `update_catalog.py` runs in the background (Python 3 standard library only, no third-party packages). It never blocks drawing.
+- **Once-a-day update:** Shortly after the shell starts, then once an hour (even while the panel is closed), and whenever you open the panel, the widget checks the cache. If it is missing or older than `refreshHours` (default `24` hours), `update_catalog.py` runs in the background (Python 3 standard library only, no third-party packages). It never blocks drawing. A refresh that hangs is stopped after 90 seconds.
 - **Safe cache:** Downloads are capped, validated, and written atomically to `~/.cache/omarchy/exoplanet-radar/catalog.json` (respecting `XDG_CACHE_HOME`). If you are offline or the NASA API fails, the widget keeps your last good cache (or falls back to the bundled snapshot) and shows the status in the header:
   - `NASA Exoplanet Archive · updated 3 h ago`
+  - `NASA Exoplanet Archive · updated 2 h ago · refresh failed` (the last refresh failed, but the saved data is still less than a day old)
   - `cached 2 d ago (offline)`
   - `snapshot 21 Dec 2026`
 

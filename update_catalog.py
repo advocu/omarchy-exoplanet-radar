@@ -15,17 +15,21 @@ Usage:
   options: --cache-dir DIR, --max-age-hours H
 
 Cache dir: $XDG_CACHE_HOME/omarchy/exoplanet-radar/ (default ~/.cache/omarchy/exoplanet-radar/).
-Test hooks (never needed in normal use): EXOPLANET_RADAR_TAP_URL overrides the endpoint.
+Test hook (never needed in normal use): EXOPLANET_RADAR_TAP_URL overrides the endpoint
+(https only, or http to 127.0.0.1/localhost).
 Prints exactly one status line.
 """
 import argparse
 import csv
+import contextlib
 import datetime as dt
+import fcntl
 import io
 import json
 import math
 import os
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -53,6 +57,8 @@ PC_TO_LY = 3.26156
 STRING_COLS = {"pl_name", "hostname", "pl_bmassprov", "st_spectype", "disc_pubdate",
                "disc_facility", "disc_telescope", "discoverymethod"}
 INT_COLS = {"sy_pnum", "sy_snum", "disc_year", "pl_controv_flag"}
+POSITIVE_COLS = {"pl_rade", "st_teff", "pl_bmasse", "pl_bmassj", "pl_orbper", "pl_orbsmax",
+                 "st_rad", "pl_eqt", "sy_pnum", "sy_snum"}  # st_lum is log10, may be negative
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30), "IST")
 
 # ---------------------------------------------------------------- Goldilocks (blueprint section 8)
@@ -102,10 +108,12 @@ def goldilocks(pl_insol=None, pl_eqt=None, pl_rade=None, st_teff=None):
         temp = "unknown"
     else:
         temp = "temperate" if 175.0 <= pl_eqt <= 320.0 else "not temperate"
-    if zone == "unknown" or size == "unknown":
-        badge = "?"
-    elif zone == "outside" or size == "large":
+    # A planet that is clearly disqualified (outside the zone, or too large) is NO
+    # even when the other check is unknown; only otherwise does unknown give "?".
+    if zone == "outside" or size == "large":
         badge = "NO"
+    elif zone == "unknown" or size == "unknown":
+        badge = "?"
     elif zone == "conservative" and size == "rocky" and temp in ("temperate", "unknown"):
         badge = "YES"
     else:
@@ -148,21 +156,44 @@ def default_cache_dir():
     return os.path.join(base, "omarchy", "exoplanet-radar")
 
 
+def check_base_url(base):
+    """Allow https anywhere; http only to 127.0.0.1 / localhost (local mock tests)."""
+    u = urllib.parse.urlparse(base)
+    host = (u.hostname or "").lower()
+    if u.scheme == "https" and host:
+        return base
+    if u.scheme == "http" and host in ("127.0.0.1", "localhost"):
+        return base
+    raise DataError("disallowed endpoint URL scheme %r (only https, or http to localhost)" % u.scheme)
+
+
 def tap_url():
-    base = os.environ.get("EXOPLANET_RADAR_TAP_URL") or TAP_ENDPOINT
+    base = check_base_url(os.environ.get("EXOPLANET_RADAR_TAP_URL") or TAP_ENDPOINT)
     return base + "?" + urllib.parse.urlencode({"query": QUERY, "format": "csv"})
 
 
 def atomic_write(path, data_bytes):
-    tmp = path + ".tmp"
+    """Write via a unique temp file in the same dir, fsync, then os.replace (atomic)."""
+    d = os.path.dirname(os.path.abspath(path))
+    tf = tempfile.NamedTemporaryFile(mode="wb", dir=d, prefix=".tmp-", delete=False)
+    tmp = tf.name
     try:
-        with open(tmp, "wb") as f:
+        with tf as f:
             f.write(data_bytes)
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
+        tmp = None
+        try:
+            dfd = os.open(d, os.O_RDONLY)
+            try:
+                os.fsync(dfd)
+            finally:
+                os.close(dfd)
+        except OSError:
+            pass
     finally:
-        if os.path.exists(tmp):
+        if tmp is not None and os.path.exists(tmp):
             try:
                 os.remove(tmp)
             except OSError:
@@ -170,7 +201,34 @@ def atomic_write(path, data_bytes):
 
 
 def write_json(path, obj):
-    atomic_write(path, (json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8"))
+    atomic_write(path, (json.dumps(obj, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8"))
+
+
+LOCK_WAIT_S = 120
+
+
+@contextlib.contextmanager
+def refresh_lock(lock_dir):
+    """Exclusive fcntl lock so two refreshes never write the same cache at once."""
+    os.makedirs(lock_dir, exist_ok=True)
+    f = open(os.path.join(lock_dir, ".refresh.lock"), "a+")
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:
+            try:
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise DataError("another refresh is still running (lock busy)")
+                time.sleep(0.2)
+        yield
+    finally:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        f.close()
 
 
 def read_json(path):
@@ -237,10 +295,20 @@ def _num(col, v, rowno):
         return None
     try:
         if col in INT_COLS:
-            return int(v)
-        return float(v)
+            val = int(v)
+        else:
+            val = float(v)
     except ValueError:
         raise DataError("row %d: bad number in %s: %r" % (rowno, col, v[:40]))
+    if isinstance(val, float) and not math.isfinite(val):
+        return None  # NaN / Infinity are not real measurements
+    if col in POSITIVE_COLS and val <= 0:
+        return None  # impossible physical value -> unknown
+    if col == "sy_dist" and val < 0:
+        return None
+    if col == "pl_insol" and val < 0:
+        return None  # 0 is a real archive value (e.g. wide-orbit imaged planets)
+    return val
 
 
 def parse_csv(data):
@@ -314,7 +382,20 @@ def build_catalog(rows, fetched_at, prev=None, snapshot_mode=False, baseline=Non
         snapshot_date = today
     else:
         snapshot_date = prev_snapshot_date or base_snapshot_date
+        if prev_seen is not None and not prev_snapshot_date and baseline is None:
+            # cache written by an older version without snapshotDate: recover it from the shards
+            baseline = find_baseline()
+            _, _, base_snapshot_date = previous_state(baseline)
+            snapshot_date = base_snapshot_date
+        if not snapshot_date:
+            snapshot_date = today  # never null
     known = prev_seen if prev_seen is not None else base_seen
+    # NEW = first seen after the bundled snapshot. Prefer membership in the bundled
+    # baseline (stable across refreshes, even on the snapshot day); otherwise fall back
+    # to the previous cache's own "new" flag.
+    prev_new = {}
+    if isinstance(prev, dict) and isinstance(prev.get("planets"), list):
+        prev_new = {p["pl_name"]: bool(p.get("new")) for p in prev["planets"] if isinstance(p, dict) and p.get("pl_name")}
     planets = []
     for r in kept_rows:
         p = {c: r[c] for c in COLUMNS if c != "pl_controv_flag"}
@@ -338,7 +419,10 @@ def build_catalog(rows, fetched_at, prev=None, snapshot_mode=False, baseline=Non
             p["new"] = False
         elif name in known:
             p["firstSeen"] = known[name] or snapshot_date or today
-            p["new"] = bool(snapshot_date and p["firstSeen"] > snapshot_date)
+            if base_seen is not None:
+                p["new"] = name not in base_seen
+            else:
+                p["new"] = bool(prev_new.get(name)) or bool(snapshot_date and p["firstSeen"] > snapshot_date)
         else:
             p["firstSeen"] = today
             p["new"] = True
@@ -358,6 +442,8 @@ def build_catalog(rows, fetched_at, prev=None, snapshot_mode=False, baseline=Non
         "units": {"sy_dist": "pc", "distLy": "ly", "pcToLy": PC_TO_LY},
         "disputedPolicy": "hidden (pl_controv_flag == 1 excluded)",
         "counts": count_planets(planets, len(rows), disputed),
+        "pages": {"latest": order_latest(planets), "goldilocks": order_goldilocks(planets),
+                  "closest": order_closest(planets)},
         "planets": planets,
     }
     return cat
@@ -421,14 +507,76 @@ def cache_age_hours(path, cat):
     return (now_utc() - t).total_seconds() / 3600.0
 
 
-def find_snapshot(explicit):
-    if explicit:
-        return explicit
+def _js_vars(text):
+    """Parse 'var name = <json>;' statements from a generated .pragma library shard."""
+    body = text.split("\n", 2)[2] if text.startswith(".pragma library") else text
+    dec = json.JSONDecoder()
+    vals = {}
+    starts = []
+    if body.startswith("var "):
+        starts.append(0)
+    pos = 0
+    while True:
+        k = body.find("\nvar ", pos)
+        if k < 0:
+            break
+        starts.append(k + 1)
+        pos = k + 1
+    for st in starts:
+        eq = body.index(" = ", st)
+        name = body[st + 4:eq].strip()
+        vals[name] = dec.raw_decode(body, eq + 3)[0]
+    return vals
+
+
+def read_shard_baseline(shard_dir):
+    """Baseline from shipped exoplanets-data-*.js: dict shaped like a catalog, or None."""
+    files = []
+    k = 1
+    while os.path.exists(os.path.join(shard_dir, "exoplanets-data-%d.js" % k)):
+        files.append(os.path.join(shard_dir, "exoplanets-data-%d.js" % k))
+        k += 1
+    if not files:
+        return None
+    try:
+        meta = cols = None
+        rows, shard_count = [], None
+        for n, path in enumerate(files, start=1):
+            with open(path, encoding="utf-8") as f:
+                v = _js_vars(f.read())
+            if v.get("shardIndex") != n or v.get("rowOffset") != len(rows):
+                return None
+            shard_count = v.get("shardCount")
+            if n == 1:
+                meta, cols = v["meta"], v["columns"]
+            rows.extend(v["rows"])
+        if shard_count != len(files) or not meta or not cols:
+            return None
+        ni, fi = cols.index("pl_name"), cols.index("firstSeen")
+        planets = [{"pl_name": r[ni], "firstSeen": r[fi]} for r in rows]
+        if meta.get("counts", {}).get("kept") not in (None, len(planets)):
+            return None
+        return {"planets": planets, "counts": meta.get("counts") or {},
+                "snapshotDate": meta.get("snapshotDate"), "baselineSource": "shards"}
+    except Exception:
+        return None
+
+
+def find_baseline():
+    """NEW baseline for a first cache: snapshot/catalog.json (dev tree) or the bundled
+    exoplanets-data-*.js shards next to this script (installed plugin)."""
     here = os.path.dirname(os.path.abspath(__file__))
+    parent = os.path.dirname(here)
     for c in (os.path.join(here, "snapshot", "catalog.json"),
-              os.path.join(os.path.dirname(here), "snapshot", "catalog.json")):
+              os.path.join(parent, "snapshot", "catalog.json")):
         if os.path.exists(c):
-            return c
+            b = read_json(c)
+            if isinstance(b, dict) and isinstance(b.get("planets"), list):
+                return b
+    for d in (here, os.path.join(here, "snapshot"), os.path.join(parent, "snapshot")):
+        b = read_shard_baseline(d)
+        if b:
+            return b
     return None
 
 
@@ -457,6 +605,19 @@ def main(argv=None):
         print("ERROR cannot create %s: %s" % (status_dir, ex))
         return 1
 
+    try:
+        with refresh_lock(status_dir):
+            return _run(a, cache_dir, snapshot_mode, status_dir, status_path,
+                        snap_path if snapshot_mode else None)
+    except DataError as ex:
+        print("ERROR " + str(ex)[:200])
+        return 1
+    except OSError as ex:
+        print("ERROR lock failed: %s" % ex)
+        return 1
+
+
+def _run(a, cache_dir, snapshot_mode, status_dir, status_path, snap_path):
     cat_path = os.path.join(cache_dir, "catalog.json")
     prev = read_json(cat_path) if not snapshot_mode else None
     prev_ok = isinstance(prev, dict) and isinstance(prev.get("planets"), list)
@@ -485,10 +646,9 @@ def main(argv=None):
         rows = parse_csv(data)
         _, prev_total, _ = previous_state(prev if prev_ok else None)
         baseline = None
-        if not snapshot_mode and not prev_ok:
-            sp = find_snapshot(None)
-            baseline = read_json(sp) if sp else None
-            if prev_total is None:
+        if not snapshot_mode:
+            baseline = find_baseline()
+            if not prev_ok and prev_total is None:
                 _, prev_total, _ = previous_state(baseline)
         validate_counts(rows, prev_total)
         cat = build_catalog(rows, started, prev=prev if prev_ok else None,

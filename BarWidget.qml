@@ -1,6 +1,6 @@
 // BarWidget.qml — Exoplanet Radar bar content: small vector icon (star dot + thin ring +
 // orbiting dot) + confirmed non-disputed count (e.g. "6,429") + small dot when newCount > 0.
-// Static: paints once, repaints only on colour/size change. Pure QtQuick; Builder wraps it
+// Vector shapes scale cleanly with size. Pure QtQuick; Builder wraps it
 // in the qs.Ui BarWidget shell (see Asteroid Radar / Solar Scope BarWidget.qml).
 import QtQuick
 
@@ -18,7 +18,6 @@ Item {
     implicitWidth: row.implicitWidth
     implicitHeight: Math.max(size, label.implicitHeight)
 
-    onForegroundChanged: icon.requestPaint()
 
     Row {
         id: row
@@ -27,22 +26,30 @@ Item {
         Item {
             width: root.size; height: root.size
             anchors.verticalCenter: parent.verticalCenter
-            Canvas {
-                id: icon; anchors.fill: parent
-                onPaint: {
-                    var c = getContext("2d"), r = Math.min(width, height) / 2 - 1, cx = width / 2, cy = height / 2
-                    c.reset(); c.strokeStyle = root.foreground; c.fillStyle = root.foreground; c.lineWidth = 1
-                    c.globalAlpha = 0.6; c.beginPath(); c.arc(cx, cy, r, 0, 2 * Math.PI); c.stroke()
-                    c.globalAlpha = 1
-                    c.beginPath(); c.arc(cx, cy, 1.6, 0, 2 * Math.PI); c.fill()
-                    c.beginPath(); c.arc(cx + r * 0.707, cy - r * 0.707, 1.4, 0, 2 * Math.PI); c.fill()
-                }
+            // vector icon drawn with rectangles/borders: stays crisp when `size` changes
+            Rectangle {
+                anchors.centerIn: parent
+                width: root.size - 2; height: width; radius: width / 2
+                color: "transparent"; border.width: 1; border.color: root.foreground; opacity: 0.6
+            }
+            Rectangle {
+                anchors.centerIn: parent
+                width: 3.2; height: 3.2; radius: 1.6
+                color: root.foreground
+            }
+            Rectangle {
+                readonly property real r: (root.size - 2) / 2
+                width: 2.8; height: 2.8; radius: 1.4
+                color: root.foreground
+                x: parent.width / 2 + r * 0.707 - 1.4
+                y: parent.height / 2 - r * 0.707 - 1.4
             }
         }
         Text {
             id: label
             visible: root.showCount
             anchors.verticalCenter: parent.verticalCenter
+            textFormat: Text.PlainText
             text: root.countText
             color: root.foreground; font.family: root.fontFamily; font.pixelSize: 12
         }
