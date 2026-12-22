@@ -17,10 +17,10 @@ from pscomppars
 ```
 
 ## Retrieval
-- Retrieved: 21 Dec 2026, 15:35 IST (10:05 UTC)
+- Retrieved: 22 Dec 2026, 17:26:31 IST (11:56:31 UTC)
 - Raw CSV: 1,553,379 bytes, sha256 `b3d296804d618087433bedf2115bfb0bd7f7d0c729dee5a9a85cceb7ba83f94f`
 
-## Counts (21 Dec 2026)
+## Counts (22 Dec 2026)
 | count | value |
 |---|---|
 | Archive total confirmed (`pscomppars` rows) | 6,488 |

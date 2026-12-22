@@ -23,7 +23,11 @@ Item {
     property int orbitPeriodMs: 48000  // one stylised revolution of the selected planet
 
     // ---- state
-    readonly property color ink: holo ? accent : fg   // holo uses the theme accent token
+    property color background: "#101315"   // panel background, used to pick a readable holo colour
+    readonly property bool lightBackground: 0.2126 * background.r + 0.7152 * background.g + 0.0722 * background.b > 0.5
+    // holo: theme accent on dark backgrounds; on light backgrounds the accent is darkened until it reads
+    readonly property color holoInk: lightBackground ? Qt.darker(accent, 2.4) : accent
+    readonly property color ink: holo ? holoInk : fg
     property real angle: -Math.PI / 3  // selected planet's drawn angle (radians)
     property bool spinAwake: false
     readonly property bool moving: opened && spinAwake && model.orbitAu !== null
@@ -194,7 +198,7 @@ Item {
         visible: root.planet !== null && root.model.orbitAu !== null
         readonly property real r: root.px(root.model.orbitAu || 0)
         width: 7; height: 7; radius: 3.5
-        color: root.holo ? root.accent : root.ink
+        color: root.ink
         x: root.cx + r * Math.cos(root.angle) - 3.5
         y: root.cy + r * Math.sin(root.angle) - 3.5
     }
@@ -224,7 +228,7 @@ Item {
         horizontalAlignment: Text.AlignRight
         visible: root.planet !== null && root.model.orbitAu !== null
         text: root.planet ? root.planet.pl_name + " \u00b7 " + F.fmtAu(root.model.orbitAu)
-              + (root.model.orbitSource === "insol" ? " (from starlight)" : "") + (root.anyInset ? " \u00b7 orbit drawn wider" : "") : ""
+              + (root.model.orbitSource === "insol" ? " (from starlight)" : "") + (root.anyInset ? " \u00b7 orbit scaled up" : "") : ""
         color: root.ink; opacity: 0.7; font.family: root.fontFamily; font.pixelSize: 11
     }
     Text {

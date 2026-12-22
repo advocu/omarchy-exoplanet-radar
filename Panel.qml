@@ -84,6 +84,7 @@ Panel {
     property real cacheFetchedMs: NaN
     property string cacheFetchedIso: ""
     property string statusResult: ""      // "updated" | "skipped" | "error" | "snapshot" | ""
+    property var changes: null            // status.json "changes" (v1.1.0 daily summary) -> ScopeView.changes
     property string statusError: ""
     property string refreshLine: ""       // last stdout line from update_catalog.py
     property string lastOpenedFetchedAt: ""
@@ -92,6 +93,8 @@ Panel {
     property real _lastManualMs: 0
 
     readonly property var activeCatalog: cachedModel ? cachedModel : snapshotModel
+    readonly property var scope: body   // the ScopeView inside the popout (used by the QA harness)
+
     readonly property int planetCount: {
         var c = root.activeCatalog
         if (!c) return 0
@@ -203,6 +206,21 @@ Panel {
             root.statusResult = typeof d.result === "string" ? d.result : ""
             root.statusError = ""
         }
+        root.changes = root._cleanChanges(d.changes)
+    }
+
+    // Accept only a well-formed changes object; anything else hides the "What's new" strip.
+    function _cleanChanges(c) {
+        if (!c || typeof c !== "object" || Array.isArray(c)) return null
+        function num(v) { return typeof v === "number" && isFinite(v) ? Math.trunc(v) : 0 }
+        var names = []
+        if (Array.isArray(c.newNames))
+            for (var i = 0; i < c.newNames.length && names.length < 5; i++)
+                if (typeof c.newNames[i] === "string" && c.newNames[i] !== "") names.push(c.newNames[i])
+        return { newCount: Math.max(0, num(c.newCount)), newNames: names,
+                 removedCount: Math.max(0, num(c.removedCount)),
+                 goldilocksYesDelta: num(c.goldilocksYesDelta), goldilocksMaybeDelta: num(c.goldilocksMaybeDelta),
+                 comparedTo: typeof c.comparedTo === "string" ? c.comparedTo : "none" }
     }
 
     Component.onCompleted: {
@@ -493,12 +511,15 @@ Panel {
                 // Keep blocked so ScopeView.handleKey receives every key directly;
                 // fallback handlers below mirror the same key map.
                 blocked: true
+                // Esc precedence lives in ScopeView.handleKey: clear search -> close details -> close panel.
                 onCloseRequested: body.handleKey(Qt.Key_Escape, "")
                 onMoveRequested: function(dx, dy) {
                     if (dy > 0) body.handleKey(Qt.Key_Down, "")
                     else if (dy < 0) body.handleKey(Qt.Key_Up, "")
                 }
                 onActivateRequested: body.handleKey(Qt.Key_Return, "")
+                // Typed characters (incl. "/", digits, Space, "-") go through handleKey, which routes
+                // them into the search box while "/" search is active and to shortcuts otherwise.
                 onTextKey: function(t, modifiers) { body.handleKey(0, t) }
 
                 Local.ScopeView {
@@ -513,6 +534,7 @@ Panel {
                     fontFamily: root.fontFamily
                     holo: root.holo
                     showNewBadges: root.showNewBadges
+                    changes: root.changes
                     onHoloToggleRequested: root.setHolo(!root.holo)
                     onRefreshRequested: root.manualRefresh()
                     onCloseRequested: root.close()

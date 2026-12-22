@@ -492,6 +492,46 @@ def order_closest(planets):
 
 
 # ---------------------------------------------------------------- main
+ZERO_CHANGES = {"newCount": 0, "newNames": [], "removedCount": 0,
+                "goldilocksYesDelta": 0, "goldilocksMaybeDelta": 0, "comparedTo": "none"}
+CHANGES_NAMES_CAP = 5
+
+
+def compute_changes(cat, ref, compared_to):
+    """Daily change summary vs a reference catalogue (previous cache or bundled baseline).
+
+    newCount     kept planets in this refresh whose pl_name is not in the reference
+    newNames     up to 5 of those names, disc_pubdate desc, then pl_name asc
+    removedCount reference planets whose pl_name is no longer in this refresh
+    goldilocksYesDelta / goldilocksMaybeDelta
+                 this refresh's YES / MAYBE count minus the reference's count
+    comparedTo   "previous-cache", "snapshot-baseline" or "none"
+    """
+    if not isinstance(ref, dict) or not isinstance(ref.get("planets"), list):
+        return dict(ZERO_CHANGES)
+    ref_names = {p["pl_name"] for p in ref["planets"] if isinstance(p, dict) and p.get("pl_name")}
+    planets = cat["planets"]
+    now_names = {p["pl_name"] for p in planets}
+    added = [p for p in planets if p["pl_name"] not in ref_names]
+    added.sort(key=lambda p: p["pl_name"])
+    added.sort(key=lambda p: p.get("disc_pubdate") or "", reverse=True)
+    ref_gl = (ref.get("counts") or {}).get("goldilocks")
+    if not isinstance(ref_gl, dict):
+        ref_gl = {"YES": 0, "MAYBE": 0}
+        for p in ref["planets"]:
+            if isinstance(p, dict) and p.get("goldilocks") in ("YES", "MAYBE"):
+                ref_gl[p["goldilocks"]] += 1
+    gl = cat["counts"]["goldilocks"]
+    return {
+        "newCount": len(added),
+        "newNames": [p["pl_name"] for p in added[:CHANGES_NAMES_CAP]],
+        "removedCount": len(ref_names - now_names),
+        "goldilocksYesDelta": gl["YES"] - int(ref_gl.get("YES", 0)),
+        "goldilocksMaybeDelta": gl["MAYBE"] - int(ref_gl.get("MAYBE", 0)),
+        "comparedTo": compared_to,
+    }
+
+
 def cache_age_hours(path, cat):
     t = None
     if isinstance(cat, dict) and cat.get("fetchedAt"):
@@ -622,6 +662,10 @@ def _run(a, cache_dir, snapshot_mode, status_dir, status_path, snap_path):
     prev = read_json(cat_path) if not snapshot_mode else None
     prev_ok = isinstance(prev, dict) and isinstance(prev.get("planets"), list)
     started = now_utc()
+    prev_status = read_json(status_path)
+    last_changes = prev_status.get("changes") if isinstance(prev_status, dict) else None
+    if not isinstance(last_changes, dict):
+        last_changes = dict(ZERO_CHANGES)
 
     def status(ok, result, **kw):
         s = {"ok": ok, "result": result, "checkedAt": iso_utc(now_utc()), "checkedAtIst": iso_ist(now_utc()),
@@ -629,6 +673,7 @@ def _run(a, cache_dir, snapshot_mode, status_dir, status_path, snap_path):
         if prev_ok:
             s["catalogFetchedAt"] = prev.get("fetchedAt")
         s.update(kw)
+        s.setdefault("changes", dict(last_changes))  # skipped / error keep the last summary
         try:
             write_json(status_path, s)
         except OSError:
@@ -651,6 +696,9 @@ def _run(a, cache_dir, snapshot_mode, status_dir, status_path, snap_path):
             if not prev_ok and prev_total is None:
                 _, prev_total, _ = previous_state(baseline)
         validate_counts(rows, prev_total)
+        ref_baseline = baseline
+        if not snapshot_mode and prev_ok and ref_baseline is None:
+            ref_baseline = find_baseline()
         cat = build_catalog(rows, started, prev=prev if prev_ok else None,
                             snapshot_mode=snapshot_mode, baseline=baseline)
         c = cat["counts"]
@@ -664,8 +712,17 @@ def _run(a, cache_dir, snapshot_mode, status_dir, status_path, snap_path):
         print("ERROR " + reason.replace("\n", " ")[:200])
         return 1
 
+    if snapshot_mode:
+        changes = dict(ZERO_CHANGES)
+        changes["comparedTo"] = "snapshot"
+    elif prev_ok:
+        changes = compute_changes(cat, prev, "previous-cache")
+    elif ref_baseline is not None:
+        changes = compute_changes(cat, ref_baseline, "snapshot-baseline")
+    else:
+        changes = dict(ZERO_CHANGES)
     status(True, "snapshot" if snapshot_mode else "updated", counts=c, fetchedAt=cat["fetchedAt"],
-           bytes=info["bytes"], forced=bool(a.force))
+           bytes=info["bytes"], forced=bool(a.force), changes=changes)
     stamp = started.astimezone(IST).strftime("%H:%M IST")
     if snapshot_mode:
         print("OK snapshot %d planets (%d archive, %d disputed hidden) %s" % (c["kept"], c["archiveTotal"], c["disputedExcluded"], stamp))

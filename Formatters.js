@@ -163,16 +163,110 @@ function fmtText(s) { return s === null || s === undefined || s === "" ? NULL : 
 // Checklist insolation: "1.08 × Earth starlight" (clearer than "× Earth"). Not part of units.py.
 function fmtInsolStarlight(s) { return isNull(s) ? NULL : fmtInsol(s) + " starlight" }
 
-// Short column labels so table columns do not elide aggressively.
+// Short column labels: Cataloger's deterministic map (snapshot/facility-short-map.json, 70 entries,
+// every short name <= 16 chars, never cut mid-word), plus Cataloger's extra rules in scripts/facility_short.py. Display only; the Enter detail view shows the
+// full official disc_facility. Unknown future names use the same fallback rules as scripts/facility_short.py.
 var FACILITY_SHORT = {
+    "Acton Sky Portal Observatory": "Acton Sky Portal",
+    "Anglo-Australian Telescope": "Anglo-Australian",
+    "Apache Point Observatory": "Apache Point",
+    "Arecibo Observatory": "Arecibo Obs.",
+    "Atacama Large Millimeter Array (ALMA)": "ALMA",
+    "Bohyunsan Optical Astronomical Observatory": "Bohyunsan Obs.",
+    "CHaracterising ExOPlanets Satellite (CHEOPS)": "CHEOPS",
+    "Calar Alto Observatory": "Calar Alto Obs.",
+    "Cerro Tololo Inter-American Observatory": "Cerro Tololo",
+    "CoRoT": "CoRoT",
+    "European Southern Observatory": "ESO",
     "European Space Agency (ESA) Gaia Satellite": "ESA Gaia",
-    "Multiple Observatories": "Multiple",
+    "Fred Lawrence Whipple Observatory": "Whipple Obs.",
+    "Gemini Observatory": "Gemini Obs.",
+    "HATNet": "HATNet",
+    "HATSouth": "HATSouth",
+    "Haleakala Observatory": "Haleakala Obs.",
+    "Haute-Provence Observatory": "Haute-Provence",
+    "Hubble Space Telescope": "Hubble",
+    "Infrared Survey Facility": "IRSF",
+    "James Webb Space Telescope (JWST)": "JWST",
+    "K2": "K2",
+    "KELT": "KELT",
+    "KELT-North": "KELT-North",
+    "KELT-South": "KELT-South",
+    "KMTNet": "KMTNet",
+    "KOINet": "KOINet",
+    "Kepler": "Kepler",
+    "Kitt Peak National Observatory": "Kitt Peak Obs.",
+    "La Silla Observatory": "La Silla Obs.",
+    "Large Binocular Telescope Observatory": "LBT Obs.",
+    "Las Campanas Observatory": "Las Campanas",
+    "Lick Observatory": "Lick Obs.",
+    "Lowell Observatory": "Lowell Obs.",
+    "MEarth Project": "MEarth",
+    "MOA": "MOA",
+    "Mauna Kea Observatory": "Mauna Kea Obs.",
+    "McDonald Observatory": "McDonald Obs.",
     "Multiple Facilities": "Multiple",
-    "Transiting Exoplanet Survey Satellite (TESS)": "TESS"
+    "Multiple Observatories": "Multiple",
+    "NASA Infrared Telescope Facility (IRTF)": "NASA IRTF",
+    "Next-Generation Transit Survey (NGTS)": "NGTS",
+    "OGLE": "OGLE",
+    "Okayama Astrophysical Observatory": "Okayama Obs.",
+    "Palomar Observatory": "Palomar Obs.",
+    "Paranal Observatory": "Paranal Obs.",
+    "Parkes Observatory": "Parkes Obs.",
+    "Qatar": "Qatar",
+    "Roque de los Muchachos Observatory": "Roque Obs.",
+    "SPECULOOS Southern Observatory": "SPECULOOS South",
+    "South African Radio Astronomy Observatory (SARAO)": "SARAO",
+    "Spitzer Space Telescope": "Spitzer",
+    "Subaru Telescope": "Subaru",
+    "SuperWASP": "SuperWASP",
+    "SuperWASP-North": "SuperWASP-North",
+    "SuperWASP-South": "SuperWASP-South",
+    "Teide Observatory": "Teide Obs.",
+    "The 2 (Two) Micron All Sky Survey (2MASS)": "2MASS",
+    "Thueringer Landessternwarte Tautenburg": "Tautenburg Obs.",
+    "TrES": "TrES",
+    "Transiting Exoplanet Survey Satellite (TESS)": "TESS",
+    "United Kingdom Infrared Telescope": "UKIRT",
+    "Very Long Baseline Array": "VLBA",
+    "W. M. Keck Observatory": "Keck Obs.",
+    "WASP-South": "WASP-South",
+    "Wide-field Infrared Survey Explorer (WISE) Satellite Mission": "WISE",
+    "XO": "XO",
+    "Xinglong Station": "Xinglong Sta.",
+    "Yunnan Astronomical Observatory": "Yunnan Obs.",
+    "Zwicky Transient Facility": "ZTF",
+    "Leoncito Astronomical Complex": "Leoncito Obs.",
+    "University of Canterbury Mt John Observatory": "Mt John Obs.",
+    "Winer Observatory": "Winer Obs."
+}
+var FACILITY_MAX = 16
+function facilityFallback(name) {  // mirrors scripts/facility_short.py _fallback()
+    var mm = /\(([^()]{1,16})\)\s*(Satellite|Mission)?\s*$/.exec(name)
+    if (mm && mm[1] === mm[1].toUpperCase() && /[A-Z]/.test(mm[1])) return mm[1]
+    var s = name
+    var rules = [[" Observatory", " Obs."], [" Space Telescope", ""], [" Telescope", ""], [" Station", " Sta."]]
+    for (var i = 0; i < rules.length; i++) {
+        var suf = rules[i][0]
+        if (s.length >= suf.length && s.slice(-suf.length) === suf) {
+            var cand = s.slice(0, -suf.length) + rules[i][1]
+            if (cand.length <= FACILITY_MAX) return cand
+            s = s.slice(0, -suf.length)
+            break
+        }
+    }
+    if (s.length <= FACILITY_MAX) return s
+    var words = s.split(" ")   // drop whole trailing words; never cut inside a word
+    while (words.length > 1 && words.join(" ").length > FACILITY_MAX) words.pop()
+    s = words.join(" ")
+    return s.length <= FACILITY_MAX ? s : s.slice(0, FACILITY_MAX)   // single very long word: last resort
 }
 function fmtFacility(s) {
     if (s === null || s === undefined || s === "") return NULL
-    return FACILITY_SHORT[s] || String(s)
+    s = String(s).trim()
+    if (s === "") return NULL
+    return Object.prototype.hasOwnProperty.call(FACILITY_SHORT, s) ? FACILITY_SHORT[s] : facilityFallback(s)
 }
 function fmtClass(s) {
     if (s === null || s === undefined || s === "") return NULL
@@ -259,9 +353,9 @@ function checklist(p) {
     return [zone, rocky, temp]
 }
 
-function checklistShort(p) {  // page 2: "Z \u2713 R \u2713 T \u2713"
+function checklistShort(p) {  // page 2, under header "zone \u00b7 rocky \u00b7 temp": "+ / ~ / x" in that order
     var c = checklist(p)
-    return c.length ? "Z " + c[0].mark + "  R " + c[1].mark + "  T " + c[2].mark : ""
+    return c.length ? c[0].mark + " / " + c[1].mark + " / " + c[2].mark : ""
 }
 
 var CAVEAT = "Goldilocks = could have liquid water on the surface if it has the right atmosphere; not proof of life."

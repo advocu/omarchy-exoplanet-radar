@@ -13,6 +13,11 @@ A bar widget for Omarchy that tracks confirmed exoplanets from the official NASA
   2. **Goldilocks** — planets with a `YES` or `MAYBE` Goldilocks badge, closest first.
   3. **Closest** — nearest exoplanets to Earth in light-years (ly).
 
+- **Search:** press `/` to open a search bar above the table, then type part of a planet or star system name (for example `TRAPPIST`). The current page is filtered as you type and shows how many matches there are. While searching, letters and digits go into the search box instead of triggering shortcuts; `↑` / `↓` still move through the matches and `Enter` opens details.
+- **What's new:** after a daily refresh that finds newly listed planets, a one-line strip above the tabs shows them, for example `2 new today: Planet A, Planet B`. It stays hidden when nothing new arrived.
+- **Observatory names:** the table shows short observatory names (for example `La Silla Obs.`, `ESA Gaia`) so they fit the column. Press `Enter` on a planet to see the full official discovery facility name.
+- **Footer position:** the footer shows where you are in the list, for example `1 / 45` or `1 / 6,429`.
+
 All distances are shown in **light-years (ly)** only. Missing archive fields are shown as `—`, never `0`. Disputed planets (`pl_controv_flag == 1`) are hidden; exact archive and excluded counts are recorded in `DATA-CREDITS.md`.
 
 ## What "Goldilocks" means (and does not mean)
@@ -41,7 +46,7 @@ Badges:
   - `NASA Exoplanet Archive · updated 3 h ago`
   - `NASA Exoplanet Archive · updated 2 h ago · refresh failed` (the last refresh failed, but the saved data is still less than a day old)
   - `cached 2 d ago (offline)`
-  - `snapshot 21 Dec 2026`
+  - `snapshot 22 Dec 2026`
 
 ## Keyboard shortcuts & controls
 
@@ -55,7 +60,9 @@ Badges:
 | `Enter` | Expand / collapse planet details |
 | `g` | Toggle hologram accent |
 | `r` | Force refresh now |
-| `Esc` | Close details, then close panel |
+| `/` | Start search (type to filter the current page) |
+| `Backspace` | While searching: delete the last search character |
+| `Esc` | Clear search first, then close details, then close panel |
 
 ## Settings
 

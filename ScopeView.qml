@@ -18,6 +18,7 @@ Item {
     property string fontFamily: "monospace"
     property bool holo: false
     property bool showNewBadges: true
+    property var changes: null         // status.json "changes": {newCount, newNames, removedCount, goldilocksYesDelta, goldilocksMaybeDelta}
 
     // ---- out
     signal holoToggleRequested()
@@ -29,13 +30,58 @@ Item {
     property int selectedRow: 0        // row index within the current page
     property bool detailOpen: false
     property alias orbitMap: map       // harness access to the map state
-    readonly property color ink: holo ? accent : fg   // holo uses the theme accent token
+    readonly property bool lightBackground: 0.2126 * background.r + 0.7152 * background.g + 0.0722 * background.b > 0.5
+    // holo: theme accent on dark backgrounds; on light backgrounds the accent is darkened until it reads
+    readonly property color holoInk: lightBackground ? Qt.darker(accent, 2.4) : accent
+    readonly property color ink: holo ? holoInk : fg
     readonly property var planets: catalog ? catalog.planets : []
     readonly property var pageNames: ["Latest", "Goldilocks", "Closest"]
-    readonly property var pageOrder: {
+    readonly property var baseOrder: {
         if (!catalog) return []
         var k = page === 2 ? "goldilocks" : page === 3 ? "closest" : "latest"
         return catalog.pages[k] || []
+    }
+    // ---- instant "/" search: filters the current page by planet or star system name
+    property bool searchActive: false
+    property string searchQuery: ""
+    readonly property var pageOrder: {
+        var base = baseOrder
+        var q = searchActive ? searchQuery.trim().toLowerCase() : ""
+        if (q === "") return base
+        var out = []
+        for (var i = 0; i < base.length; i++) {
+            var p = planets[base[i]]
+            if (!p) continue
+            if (String(p.pl_name || "").toLowerCase().indexOf(q) >= 0 || String(p.hostname || "").toLowerCase().indexOf(q) >= 0) out.push(base[i])
+        }
+        return out
+    }
+    readonly property string rowPosition: pageOrder.length ? F.fmtInt(Math.min(selectedRow + 1, pageOrder.length)) + " / " + F.fmtInt(pageOrder.length) : "0 / 0"
+    readonly property string searchSummary: {
+        if (!searchActive) return ""
+        var q = searchQuery.trim()
+        if (q === "") return "/ search planet or star system\u2026"
+        return "Search \"" + q + "\" \u00b7 " + F.fmtInt(pageOrder.length) + (pageOrder.length === 1 ? " match" : " matches")
+    }
+    function startSearch() { searchActive = true; searchQuery = ""; wake() }
+    function clearSearch() {
+        if (!searchActive) return
+        searchActive = false; searchQuery = ""; wake()
+        Qt.callLater(resolveSelection)   // go back to the planet that was selected before searching, if listed
+    }
+    function handleTextInput(text) {   // typed characters; Panel.qml forwards text here while search is active
+        if (!searchActive || !text) return false
+        var add = ""
+        for (var i = 0; i < text.length; i++) { var c = text.charAt(i); if (c >= " " && c !== "\u007f") add += c }
+        if (add === "") return false
+        searchQuery += add; selectedRow = 0; wake()
+        return true
+    }
+    function searchBackspace() {
+        if (!searchActive) return false
+        if (searchQuery.length) { searchQuery = searchQuery.slice(0, -1); selectedRow = 0 }
+        wake()
+        return true
     }
     readonly property var selectedPlanet: pageOrder.length && selectedRow < pageOrder.length ? planets[pageOrder[selectedRow]] : null
     readonly property var selectedSiblings: {
@@ -59,6 +105,7 @@ Item {
         return p ? p.pl_name : ""
     }
     function rememberSelection() {
+        if (searchActive) return   // keep the pre-search planet so Esc can restore it
         selectedName = currentName()
     }
     function resolveSelection() {   // after a catalog update, find the same planet again on this page
@@ -91,6 +138,24 @@ Item {
     // Returns true when the key was handled. Builder forwards PanelKeyCatcher events here.
     function handleKey(key, text) {
         var t = (text || "").toLowerCase()
+        if (key === Qt.Key_Escape) {   // search first, then details, then close
+            if (searchActive) { clearSearch(); return true }
+            if (detailOpen) { detailOpen = false; return true }
+            closeRequested(); return true
+        }
+        if (searchActive) {   // letters and digits type into the search box; arrows and Enter still navigate
+            if (key === Qt.Key_Backspace) return searchBackspace()
+            if (key === Qt.Key_Down) { moveSelection(1); return true }
+            if (key === Qt.Key_Up) { moveSelection(-1); return true }
+            if (key === Qt.Key_Return || key === Qt.Key_Enter) { toggleDetail(); return true }
+            if (key === Qt.Key_PageDown) { moveSelection(10); return true }
+            if (key === Qt.Key_PageUp) { moveSelection(-10); return true }
+            if (text && text !== "/") return handleTextInput(text)
+            // digit keys delivered without text still type into the search box
+            if (key >= Qt.Key_0 && key <= Qt.Key_9) return handleTextInput(String(key - Qt.Key_0))
+            return text === "/"
+        }
+        if (text === "/" || key === Qt.Key_Slash) { startSearch(); return true }
         if (key === Qt.Key_1 || key === Qt.Key_2 || key === Qt.Key_3) { setPage(key - Qt.Key_0); return true }
         if (t === "1" || t === "2" || t === "3") { setPage(parseInt(t)); return true }
         if (key === Qt.Key_Down || t === "j") { moveSelection(1); return true }
@@ -101,12 +166,11 @@ Item {
         if (key === Qt.Key_Return || key === Qt.Key_Enter) { toggleDetail(); return true }
         if (t === "g") { holoToggleRequested(); wake(); return true }
         if (t === "r") { refreshRequested(); wake(); return true }
-        if (key === Qt.Key_Escape) { if (detailOpen) { detailOpen = false; return true } closeRequested(); return true }
         return false
     }
     Keys.onPressed: function (e) { if (handleKey(e.key, e.text)) e.accepted = true; else wake() }
     focus: true
-    onOpenedChanged: if (opened) { page = 1; selectedRow = 0; detailOpen = false; rememberSelection(); forceActiveFocus() }
+    onOpenedChanged: if (opened) { page = 1; selectedRow = 0; detailOpen = false; searchActive = false; searchQuery = ""; rememberSelection(); forceActiveFocus() }
     Component.onCompleted: rememberSelection()
 
     Rectangle { anchors.fill: parent; color: root.background }
@@ -148,7 +212,7 @@ Item {
         planet: root.selectedPlanet
         siblings: root.selectedSiblings
         opened: root.opened
-        fg: root.fg; accent: root.accent; holo: root.holo; fontFamily: root.fontFamily
+        fg: root.fg; accent: root.accent; background: root.background; holo: root.holo; fontFamily: root.fontFamily
     }
     MouseArea { anchors.fill: map; onPressed: function (m) { root.wake(); m.accepted = false } }
 
@@ -214,10 +278,37 @@ Item {
         }
     }
 
+    // ------------------------------------------------------------ "What's new" banner (1 line, 0 height when nothing new)
+    readonly property string whatsNewText: {
+        var c = changes
+        if (!c || !(c.newCount > 0)) return ""
+        var n = c.newCount
+        var names = (c.newNames || []).slice(0, 5)
+        var t = F.fmtInt(n) + " new today"
+        if (names.length) t += ": " + names.join(", ") + (n > names.length ? " +" + F.fmtInt(n - names.length) + " more" : "")
+        return t
+    }
+    Item {
+        id: whatsNew
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: strip.bottom
+        anchors.leftMargin: 12; anchors.rightMargin: 12
+        readonly property bool shown: root.whatsNewText !== ""
+        height: shown ? 20 : 0
+        visible: shown
+        Rectangle { anchors.fill: parent; radius: 3; color: root.alpha(0.08) }
+        Text {
+            anchors.fill: parent; anchors.leftMargin: 6; anchors.rightMargin: 6
+            verticalAlignment: Text.AlignVCenter
+            textFormat: Text.PlainText
+            text: root.whatsNewText; elide: Text.ElideRight
+            color: root.ink; opacity: 0.85; font.family: root.fontFamily; font.pixelSize: 11
+        }
+    }
+
     // ------------------------------------------------------------ tabs
     Row {
         id: tabs
-        anchors.left: parent.left; anchors.right: parent.right; anchors.top: strip.bottom; anchors.topMargin: 6
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: whatsNew.bottom; anchors.topMargin: 6
         anchors.leftMargin: 12; anchors.rightMargin: 12
         height: 22; spacing: 6
         Repeater {
@@ -241,15 +332,52 @@ Item {
         }
     }
 
+    // ------------------------------------------------------------ inline search bar (only while "/" search is active)
+    Item {
+        id: searchBar
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: tabs.bottom
+        anchors.leftMargin: 12; anchors.rightMargin: 12
+        height: root.searchActive ? 22 : 0
+        visible: root.searchActive
+        Rectangle { anchors.fill: parent; anchors.topMargin: 2; radius: 3; color: "transparent"; border.width: 1; border.color: root.alpha(0.45) }
+        Text {
+            id: searchText
+            anchors.left: parent.left; anchors.leftMargin: 6; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 1
+            width: Math.min(implicitWidth, parent.width * 0.6)
+            textFormat: Text.PlainText
+            text: "/ " + root.searchQuery + "\u258f"
+            elide: Text.ElideLeft
+            color: root.ink; font.family: root.fontFamily; font.pixelSize: 11
+        }
+        Text {
+            anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 1
+            width: Math.max(0, Math.min(implicitWidth, parent.width - searchText.width - 20))
+            textFormat: Text.PlainText
+            text: root.searchQuery.trim() === "" ? "planet or star system \u00b7 esc clears" : F.fmtInt(root.pageOrder.length) + (root.pageOrder.length === 1 ? " match" : " matches")
+            elide: Text.ElideRight
+            color: root.ink; opacity: 0.6; font.family: root.fontFamily; font.pixelSize: 10
+        }
+    }
+
     // ------------------------------------------------------------ column header
+    // Page 3 widths follow the list width: planet names like "Proxima Cen b" (about 86 px) and
+    // 16-char facilities (about 106 px) get fixed pixel room; spare room goes to the star column.
+    readonly property var page3Columns: {
+        var lw = Math.max(1, list.width - 2)
+        var planet = Math.max(92, lw * 0.18), dist = Math.max(66, lw * 0.13), cls = Math.max(80, lw * 0.16)
+        var size = Math.max(59, lw * 0.12), fac = Math.max(112, lw * 0.22)
+        var star = Math.max(24, lw - planet - dist - cls - size - fac)   // star names may elide on narrow panels
+        var tot = planet + star + dist + cls + size + fac
+        return [["planet", planet / tot], ["star system", star / tot], ["distance", dist / tot], ["class", cls / tot], ["size", size / tot], ["facility", fac / tot]]
+    }
     readonly property var columns: page === 1
-        ? [["planet", 0.25], ["star system", 0.19], ["distance", 0.13], ["badge", 0.08], ["facility", 0.20], ["published", 0.15]]
+        ? [["planet", 0.18], ["star system", 0.16], ["distance", 0.15], ["badge", 0.09], ["facility", 0.27], ["published", 0.15]]
         : page === 2
-        ? [["planet", 0.23], ["star system", 0.18], ["distance", 0.13], ["badge", 0.10], ["zone \u00b7 rocky \u00b7 temperate", 0.36]]
-        : [["planet", 0.22], ["star system", 0.20], ["distance", 0.12], ["class", 0.20], ["size", 0.12], ["facility", 0.14]]
+        ? [["planet", 0.21], ["star system", 0.17], ["distance", 0.16], ["badge", 0.10], ["zone \u00b7 rocky \u00b7 temp", 0.36]]
+        : page3Columns
     Item {
         id: colHead
-        anchors.left: parent.left; anchors.right: parent.right; anchors.top: tabs.bottom; anchors.topMargin: 6
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: searchBar.bottom; anchors.topMargin: 6
         anchors.leftMargin: 12; anchors.rightMargin: 12
         height: 16
         Row {
@@ -278,7 +406,7 @@ Item {
         height: list.rowH
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 6
+            width: parent.width - 4
             textFormat: Text.PlainText
             text: cell.r.cells[cell.ci] !== undefined ? cell.r.cells[cell.ci] : ""
             color: root.ink
@@ -300,7 +428,7 @@ Item {
         id: list
         anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: 12; anchors.rightMargin: 12
         anchors.top: colHead.bottom
-        readonly property real availH: Math.max(0, footer.y - 4 - (colHead.y + colHead.height))
+        readonly property real availH: Math.max(0, footerCol.y - 4 - (colHead.y + colHead.height))
         height: Math.floor(availH / rowH) * rowH   // whole rows only, never a sliced row at the bottom
         clip: true
         boundsBehavior: Flickable.StopAtBounds
@@ -349,11 +477,11 @@ Item {
     // ------------------------------------------------------------ footer: details / counts / hints
     Rectangle {  // opaque backdrop: rows never show through the details / footer
         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-        y: footer.y - 4; height: parent.height - y
+        y: footerCol.y - 4; height: parent.height - y
         color: root.background; opacity: 1
     }
     Column {
-        id: footer
+        id: footerCol
         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
         anchors.leftMargin: 12; anchors.rightMargin: 12; anchors.bottomMargin: 12
         spacing: 3
@@ -367,7 +495,7 @@ Item {
                 if (!p) return ""
                 return "mass " + F.fmtMass(p.pl_bmasse, p.pl_bmassprov) + " \u00b7 period " + F.fmtPeriod(p.pl_orbper)
                      + " \u00b7 temp " + F.fmtTempDetail(p.pl_eqt) + " \u00b7 " + F.fmtText(p.discoverymethod)
-                     + " \u00b7 " + F.fmtText(p.disc_telescope) + " \u00b7 " + F.fmtText(p.disc_year)
+                     + " \u00b7 " + F.fmtText(p.disc_telescope) + " \u00b7 " + F.fmtText(p.disc_facility) + " \u00b7 " + F.fmtText(p.disc_year)
             }
             color: root.ink; opacity: 0.9; font.family: root.fontFamily; font.pixelSize: 11
         }
@@ -378,11 +506,23 @@ Item {
                   + " without a distance are not listed"
             color: root.ink; opacity: 0.55; font.family: root.fontFamily; font.pixelSize: 10
         }
-        Text {
-            textFormat: Text.PlainText
-            width: parent.width; elide: Text.ElideRight
-            text: ["\u2191\u2193 j k select", "enter details", "1 2 3 page", "g holo", "r refresh", "esc close"].join("  \u00b7  ")
-            color: root.ink; opacity: 0.4; font.family: root.fontFamily; font.pixelSize: 10
+        Item {
+            width: parent.width; height: 14
+            Text {
+                id: rowPos
+                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                text: root.rowPosition
+                color: root.ink; opacity: 0.6; font.family: root.fontFamily; font.pixelSize: 10
+            }
+            Text {
+                anchors.left: parent.left; anchors.right: rowPos.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+                text: (root.searchActive ? ["\u2191\u2193 select", "enter details", "esc clear search"]
+                                         : ["\u2191\u2193/jk select", "enter info", "/ search", "1-3 page", "g holo", "r refresh"]).join(" \u00b7 ")
+                color: root.ink; opacity: 0.4; font.family: root.fontFamily; font.pixelSize: 10
+            }
         }
     }
 }
