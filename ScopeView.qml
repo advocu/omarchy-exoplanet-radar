@@ -34,8 +34,10 @@ Item {
     // holo: hologram cyan #3fd8ff on dark backgrounds (Solar Scope / Asteroid Radar holoGlow);
     // on light backgrounds a darker cyan so text stays readable
     readonly property color holoGlow: lightBackground ? "#0a6f8a" : "#3fd8ff"
-    readonly property color holoInk: holoGlow
+    readonly property color holoInk: lightBackground ? "#07586e" : "#8eeeff"   // Asteroid Radar holo primary text on dark
+    readonly property color holoAccent: lightBackground ? "#0a6f8a" : "#e8fdff"
     readonly property color ink: holo ? holoInk : fg
+    function alphaInk(a) { return Qt.rgba(ink.r, ink.g, ink.b, a) }
     readonly property var planets: catalog ? catalog.planets : []
     readonly property var pageNames: ["Latest", "Goldilocks", "Closest"]
     readonly property var baseOrder: {
@@ -180,6 +182,7 @@ Item {
     // ------------------------------------------------------------ header (title + count, status on its own line)
     Column {
         id: header
+        opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
         anchors.margins: 12
         spacing: 1
@@ -191,27 +194,38 @@ Item {
                 text: "EXOPLANET RADAR"; color: root.ink; font.family: root.fontFamily; font.pixelSize: 14; font.bold: true
                 anchors.verticalCenter: parent.verticalCenter
             }
-            Rectangle {  // HOLO pill badge (Asteroid Radar / Solar Scope look), only in holo mode
+            Rectangle {  // HOLO pill button (Asteroid Radar look): always visible; dim outline when off, glowing when on
                 id: holoPill
-                visible: root.holo
+                visible: true
                 objectName: "holoPill"
                 anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                 width: holoPillText.implicitWidth + 12; height: holoPillText.implicitHeight + 4
                 radius: height / 2
-                color: Qt.rgba(root.holoGlow.r, root.holoGlow.g, root.holoGlow.b, 0.15)
+                color: root.holo ? Qt.rgba(root.holoGlow.r, root.holoGlow.g, root.holoGlow.b, 0.15) : "transparent"
                 border.width: 1
-                border.color: Qt.rgba(root.holoGlow.r, root.holoGlow.g, root.holoGlow.b, 0.7)
+                border.color: root.holo ? Qt.rgba(root.holoGlow.r, root.holoGlow.g, root.holoGlow.b, 0.7)
+                            : Qt.rgba(root.fg.r, root.fg.g, root.fg.b, holoPillMouse.containsMouse ? 0.5 : 0.3)
+                MouseArea {
+                    id: holoPillMouse
+                    anchors.fill: parent
+                    anchors.margins: -4
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: { root.holoToggleRequested(); root.wake() }
+                }
                 Text {
                     id: holoPillText
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
-                    text: "HOLO"; color: root.ink
+                    text: "HOLO"
+                    color: root.holo ? (root.lightBackground ? root.holoInk : root.holoAccent) : root.fg
+                    opacity: root.holo ? 1 : 0.6
                     font.family: root.fontFamily; font.pixelSize: 9; font.bold: true
                 }
             }
             Text {
                 textFormat: Text.PlainText
-                anchors.right: root.holo ? holoPill.left : parent.right; anchors.rightMargin: root.holo ? 8 : 0
+                anchors.right: holoPill.left; anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 text: F.fmtInt(root.planets.length) + " confirmed"
                 color: root.ink; opacity: 0.55; font.family: root.fontFamily; font.pixelSize: 11
@@ -228,6 +242,7 @@ Item {
     // ------------------------------------------------------------ orbit map
     OrbitMap {
         id: map
+        opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: header.bottom; anchors.topMargin: 4
         height: Math.round(Math.min(root.width * 0.62, root.height * 0.36))
         planet: root.selectedPlanet
@@ -237,47 +252,66 @@ Item {
     }
     MouseArea { anchors.fill: map; onPressed: function (m) { root.wake(); m.accepted = false } }
 
-    // ------------------------------------------------------------ checklist strip (sized by its content)
+    // ------------------------------------------------------------ scorecard strip (sized by its content)
     Column {
         id: strip
+        opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: map.bottom; anchors.margins: 12
         spacing: 3
-        readonly property var checks: F.checklist(root.selectedPlanet)
-        Row {
+        readonly property var checks: F.scorecard(root.selectedPlanet)
+        Item {
             id: stripHead
             width: parent.width
-            spacing: 8
+            height: 19
+            readonly property int gap: 8
             readonly property bool showNew: root.showNewBadges && !!root.selectedPlanet && !!root.selectedPlanet.new
             Text {
                 id: headName
                 textFormat: Text.PlainText
+                anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
                 text: root.selectedPlanet ? root.selectedPlanet.pl_name : F.NULL
-                width: Math.min(implicitWidth, stripHead.width * 0.42); elide: Text.ElideRight
+                width: Math.min(implicitWidth, Math.max(40, stripHead.width - headBadge.width - stripHead.gap
+                       - (stripHead.showNew ? headNew.width + stripHead.gap : 0) - 80))
+                elide: Text.ElideRight
                 color: root.ink; font.family: root.fontFamily; font.pixelSize: 13; font.bold: true
             }
-            Text {
+            Rectangle {  // verdict pill: Goldilocks: YES / MAYBE / NO / ?
                 id: headBadge
-                textFormat: Text.PlainText
-                text: root.selectedPlanet ? "Goldilocks " + root.selectedPlanet.goldilocks : ""
-                color: root.ink; opacity: root.selectedPlanet && root.selectedPlanet.goldilocks === "YES" ? 1 : 0.75
-                font.family: root.fontFamily; font.pixelSize: 12; font.bold: true
+                readonly property string verdict: root.selectedPlanet ? String(root.selectedPlanet.goldilocks || "?") : "?"
+                visible: !!root.selectedPlanet
+                anchors.left: headName.right; anchors.leftMargin: stripHead.gap
                 anchors.verticalCenter: parent.verticalCenter
+                width: headBadgeText.implicitWidth + 12; height: headBadgeText.implicitHeight + 3
+                radius: height / 2
+                color: verdict === "YES" ? root.alphaInk(0.16) : "transparent"
+                border.width: 1
+                border.color: root.alphaInk(verdict === "YES" || verdict === "MAYBE" ? 0.8 : 0.4)
+                Text {
+                    id: headBadgeText
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: F.verdictText(root.selectedPlanet)
+                    color: root.ink; opacity: headBadge.verdict === "YES" ? 1 : 0.85
+                    font.family: root.fontFamily; font.pixelSize: 10; font.bold: true
+                }
             }
             Text {
                 id: headNew
                 visible: stripHead.showNew
+                anchors.left: headBadge.right; anchors.leftMargin: stripHead.gap
+                anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: "NEW"; color: root.ink; font.family: root.fontFamily; font.pixelSize: 9
-                anchors.verticalCenter: parent.verticalCenter
             }
             Text {
                 textFormat: Text.PlainText
+                anchors.left: stripHead.showNew ? headNew.right : headBadge.right; anchors.leftMargin: stripHead.gap
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                horizontalAlignment: Text.AlignRight
                 text: root.selectedPlanet ? root.selectedPlanet.hostname + " \u00b7 " + F.fmtLy(root.selectedPlanet.distLy) : ""
-                width: Math.max(0, Math.min(implicitWidth, stripHead.width - headName.width - headBadge.width
-                       - (stripHead.showNew ? headNew.width + stripHead.spacing : 0) - 2 * stripHead.spacing))
                 elide: Text.ElideRight
                 color: root.ink; opacity: 0.65; font.family: root.fontFamily; font.pixelSize: 12
-                anchors.verticalCenter: parent.verticalCenter
             }
         }
         Repeater {
@@ -285,10 +319,67 @@ Item {
             delegate: Row {
                 id: checkRow
                 required property var modelData
-                height: 16; spacing: 6
-                Text { textFormat: Text.PlainText; width: 70; text: checkRow.modelData.label; color: root.ink; opacity: 0.6; font.family: root.fontFamily; font.pixelSize: 11 }
-                Text { textFormat: Text.PlainText; width: 12; text: checkRow.modelData.mark; color: root.ink; opacity: 0.95; font.family: root.fontFamily; font.pixelSize: 11 }
-                Text { textFormat: Text.PlainText; text: checkRow.modelData.text; color: root.ink; opacity: 0.85; font.family: root.fontFamily; font.pixelSize: 11 }
+                width: strip.width
+                height: 19; spacing: 5
+                readonly property string kind: modelData.kind
+                Text { textFormat: Text.PlainText; width: 70; text: checkRow.modelData.label; color: root.ink; opacity: 0.6
+                       font.family: root.fontFamily; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
+                Rectangle {
+                    id: pill
+                    width: 50; height: 16; radius: 3
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: checkRow.kind === "yes" ? root.alphaInk(0.18) : checkRow.kind === "part" ? root.alphaInk(0.09) : "transparent"
+                    border.width: 1
+                    border.color: root.alphaInk(checkRow.kind === "yes" ? 0.85 : checkRow.kind === "part" ? 0.6 : checkRow.kind === "no" ? 0.35 : 0.25)
+                    Text {
+                        anchors.centerIn: parent
+                        textFormat: Text.PlainText
+                        text: checkRow.modelData.pill
+                        color: root.ink; opacity: checkRow.kind === "no" ? 0.75 : 0.95
+                        font.family: root.fontFamily; font.pixelSize: 9; font.bold: true
+                    }
+                }
+                Item {  // 3-segment position bar HOT | ZONE | COLD (water zone row only; spacer keeps columns aligned)
+                    width: 48; height: 19
+                    readonly property bool isZone: checkRow.modelData.label === "Water zone"
+                    Row {
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: parent.isZone
+                        spacing: 1
+                        Repeater {
+                            model: ["HOT", "ZONE", "COLD"]
+                            delegate: Rectangle {
+                                required property int index
+                                width: 15; height: index === 1 ? 7 : 5; radius: 1
+                                anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                                color: root.alphaInk(index === 1 ? 0.32 : 0.12)
+                            }
+                        }
+                    }
+                    Rectangle {
+                        visible: parent.isZone && checkRow.modelData.pos >= 0
+                        width: 5; height: 5; radius: 2.5
+                        color: root.ink
+                        y: (parent.height - height) / 2
+                        x: Math.max(0, Math.min(parent.width - width, checkRow.modelData.pos * 47 - 2.5))
+                    }
+                }
+                Text {
+                    textFormat: Text.PlainText
+                    text: checkRow.modelData.text
+                    color: root.ink; opacity: 0.9; font.family: root.fontFamily; font.pixelSize: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    width: Math.min(implicitWidth, Math.max(0, checkRow.width - x - metricText.implicitWidth - 8))
+                }
+                Text {
+                    id: metricText
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: checkRow.width - width
+                    textFormat: Text.PlainText
+                    text: (checkRow.modelData.est !== "" ? checkRow.modelData.est + " " : "") + checkRow.modelData.metric
+                    color: root.ink; opacity: 0.55; font.family: root.fontFamily; font.pixelSize: 10
+                }
             }
         }
         Text {
@@ -311,6 +402,7 @@ Item {
     }
     Item {
         id: whatsNew
+        opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: strip.bottom
         anchors.leftMargin: 12; anchors.rightMargin: 12
         readonly property bool shown: root.whatsNewText !== ""
@@ -329,6 +421,7 @@ Item {
     // ------------------------------------------------------------ tabs
     Row {
         id: tabs
+        opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: whatsNew.bottom; anchors.topMargin: 6
         anchors.leftMargin: 12; anchors.rightMargin: 12
         height: 22; spacing: 6
@@ -356,6 +449,7 @@ Item {
     // ------------------------------------------------------------ inline search bar (only while "/" search is active)
     Item {
         id: searchBar
+        opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: tabs.bottom
         anchors.leftMargin: 12; anchors.rightMargin: 12
         height: root.searchActive ? 22 : 0
@@ -394,10 +488,11 @@ Item {
     readonly property var columns: page === 1
         ? [["planet", 0.18], ["star system", 0.16], ["distance", 0.15], ["badge", 0.09], ["facility", 0.27], ["published", 0.15]]
         : page === 2
-        ? [["planet", 0.21], ["star system", 0.17], ["distance", 0.16], ["badge", 0.10], ["zone \u00b7 rocky \u00b7 temp", 0.36]]
+        ? [["planet", 0.21], ["star system", 0.17], ["distance", 0.16], ["badge", 0.10], ["zone \u00b7 size \u00b7 temp", 0.36]]
         : page3Columns
     Item {
         id: colHead
+        opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: searchBar.bottom; anchors.topMargin: 6
         anchors.leftMargin: 12; anchors.rightMargin: 12
         height: 16
@@ -447,6 +542,7 @@ Item {
     // ------------------------------------------------------------ rows
     ListView {
         id: list
+        opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: 12; anchors.rightMargin: 12
         anchors.top: colHead.bottom
         readonly property real availH: Math.max(0, footerCol.y - 4 - (colHead.y + colHead.height))
@@ -503,6 +599,7 @@ Item {
     }
     Column {
         id: footerCol
+        opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
         anchors.leftMargin: 12; anchors.rightMargin: 12; anchors.bottomMargin: 12
         spacing: 3
@@ -544,6 +641,77 @@ Item {
                                          : ["\u2191\u2193/jk select", "enter info", "/ search", "1-3 page", "g holo", "r refresh"]).join(" \u00b7 ")
                 color: root.ink; opacity: 0.4; font.family: root.fontFamily; font.pixelSize: 10
             }
+        }
+    }
+
+    // ------------------------------------------------------------ holo FX (Asteroid Radar recipe): scanlines, shine sweep, flicker
+    readonly property bool holoFxActive: opened && holo
+    property real holoFlicker: 1
+    readonly property real holoContentOpacity: holo ? 0.88 * holoFlicker : 1
+    readonly property bool holoFxTimerRunning: holoFxTimer.running
+    readonly property bool holoSweepRunning: holoSweepAnim.running
+    function triggerHoloSweep() { if (!holoFxActive) return; holoSweepAnim.restart() }
+    function triggerHoloFlicker() { if (!holoFxActive) return; holoFlickerAnim.restart() }
+    onHoloFxActiveChanged: {
+        if (holoFxActive) { holoFxTimer.interval = 3000; holoFxTimer.restart() }
+        else { holoFxTimer.stop(); holoSweepAnim.stop(); holoFlickerAnim.stop(); holoFlicker = 1 }
+    }
+    Timer {
+        id: holoFxTimer
+        objectName: "holoFxTimer"
+        interval: 3000
+        repeat: true
+        running: false
+        onTriggered: {
+            interval = 4000 + Math.random() * 5000
+            if (Math.random() < 0.35) root.triggerHoloFlicker(); else root.triggerHoloSweep()
+        }
+    }
+    SequentialAnimation {
+        id: holoFlickerAnim
+        NumberAnimation { target: root; property: "holoFlicker"; to: 0.45; duration: 40 }
+        NumberAnimation { target: root; property: "holoFlicker"; to: 0.95; duration: 60 }
+        NumberAnimation { target: root; property: "holoFlicker"; to: 0.65; duration: 40 }
+        NumberAnimation { target: root; property: "holoFlicker"; to: 1; duration: 120 }
+    }
+    Canvas {  // horizontal scanlines over the whole view; painted once per resize; mouse passes through
+        id: holoScanlines
+        objectName: "holoScanlines"
+        anchors.fill: parent
+        visible: root.holo
+        z: 50
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onVisibleChanged: if (visible) requestPaint()
+        Connections { target: root; function onLightBackgroundChanged() { holoScanlines.requestPaint() } }
+        onPaint: {
+            var ctx = getContext("2d")
+            ctx.reset()
+            ctx.fillStyle = root.lightBackground ? "rgba(10, 111, 138, 0.06)" : "rgba(0, 0, 0, 0.22)"
+            for (var y = 0; y < height; y += 3) ctx.fillRect(0, y, width, 1)
+        }
+    }
+    Rectangle {  // occasional sweeping shine beam
+        id: holoSweep
+        objectName: "holoSweep"
+        x: 0; width: parent.width; height: 90
+        y: -height
+        z: 51
+        visible: holoSweepAnim.running
+        gradient: Gradient {
+            GradientStop { position: 0.0; color: "transparent" }
+            GradientStop { position: 0.5; color: Qt.rgba(root.holoGlow.r, root.holoGlow.g, root.holoGlow.b, root.lightBackground ? 0.07 : 0.13) }
+            GradientStop { position: 0.56; color: root.lightBackground ? Qt.rgba(root.holoGlow.r, root.holoGlow.g, root.holoGlow.b, 0.06) : Qt.rgba(1, 1, 1, 0.12) }
+            GradientStop { position: 1.0; color: "transparent" }
+        }
+        NumberAnimation {
+            id: holoSweepAnim
+            target: holoSweep
+            property: "y"
+            from: -holoSweep.height
+            to: root.height
+            duration: 1500
+            easing.type: Easing.InOutSine
         }
     }
 }

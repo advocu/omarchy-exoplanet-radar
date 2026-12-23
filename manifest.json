@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "id": "io.github.advocu.exoplanet-radar",
   "name": "Exoplanet Radar",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "author": "Suyash Verma",
-  "description": "Confirmed exoplanets from the NASA Exoplanet Archive in your bar: live orbit diagrams, Goldilocks checklist, and daily auto-refresh.",
+  "description": "Confirmed exoplanets from the NASA Exoplanet Archive in your bar: a unified radar-style orbit map, a plain-English Goldilocks scorecard, Asteroid Radar-style hologram mode, and daily auto-refresh.",
   "kinds": [
     "bar-widget"
   ],
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Exoplanet Radar",
-    "description": "Monochrome exoplanet-orbit icon; opens an orbit map and three pages (Latest, Goldilocks, Closest).",
+    "description": "Monochrome exoplanet-orbit icon; opens a unified radar orbit map with a plain-English scorecard, three pages (Latest, Goldilocks, Closest), and Asteroid Radar-style hologram mode.",
     "category": "Info",
     "defaultSection": "right",
     "allowMultiple": false,
@@ -26,7 +26,7 @@
     "defaults": {
       "refreshHours": 24,
       "showNewBadges": true,
-      "hologram": false
+      "hologram": true
     },
     "schema": [
       {
@@ -47,8 +47,8 @@
       {
         "key": "hologram",
         "type": "boolean",
-        "label": "Hologram accent by default (G)",
-        "defaultValue": false
+        "label": "Hologram mode by default (G or HOLO pill)",
+        "defaultValue": true
       }
     ]
   },

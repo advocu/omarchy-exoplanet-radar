@@ -52,7 +52,8 @@ Panel {
 
     readonly property int refreshHours: _int(setting("refreshHours", 24), 24, 1, 168)
     readonly property bool showNewBadges: _bool(setting("showNewBadges", true), true)
-    readonly property bool settingHolo: _bool(setting("hologram", false), false)
+    // v1.2.0: hologram defaults ON when the entry has no "hologram" key; an explicit false is kept.
+    readonly property bool settingHolo: _bool(setting("hologram", true), true)
 
     property bool holo: settingHolo
     onSettingHoloChanged: holo = settingHolo

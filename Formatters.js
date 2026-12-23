@@ -298,6 +298,7 @@ var KOPPARAPU = {
     early_mars:         [0.320, 5.547e-5, 1.681e-9, -3.207e-12, -5.447e-16]
 }
 var TEFF_MIN = 2600.0, TEFF_MAX = 7200.0
+var TEMP_MIN = 175.0, TEMP_MAX = 320.0   // goldilocks.py
 
 function sEff(limit, teff) {
     var c = KOPPARAPU[limit], t = teff - 5780.0
@@ -358,7 +359,7 @@ function checklistShort(p) {  // page 2, under header "zone \u00b7 rocky \u00b7 
     return c.length ? c[0].mark + " / " + c[1].mark + " / " + c[2].mark : ""
 }
 
-var CAVEAT = "Goldilocks = could have liquid water on the surface if it has the right atmosphere; not proof of life."
+var CAVEAT = "Could have liquid water with the right atmosphere \u2014 not proof of life."
 
 // ---------------------------------------------------------------- data loading
 var BOOLS = { insolEstimated: 1, teffApprox: 1, "new": 1 }
@@ -461,3 +462,80 @@ function fromShards(shards) {
         throw new Error("planet count " + planets.length + " != kept " + kept)
     return _finish(head.meta, planets, head.pages, "snapshot")
 }
+
+// ---------------------------------------------------------------- v1.2.0 beginner scorecard (plain English; values only from catalog fields)
+function _grouped(s) {
+    var parts = s.split("."), ip = parts[0], neg = ip.charAt(0) === "-"
+    if (neg) ip = ip.slice(1)
+    ip = ip.replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+    return (neg ? "-" : "") + ip + (parts.length > 1 ? "." + parts[1] : "")
+}
+function _limitsFor(p) {
+    if (!p || isNull(p.st_teff)) return null
+    var used = Math.min(Math.max(p.st_teff, TEFF_MIN), TEFF_MAX)
+    return { inner: sEff("recent_venus", used), outer: sEff("early_mars", used) }
+}
+function _estTag(p) { return (p && (p.insolEstimated || p.teffApprox)) ? "est." : "" }
+
+// Water zone row: pill YES/MAYBE/HOT/COLD/?, plain takeaway, secondary sunlight, bar position 0..1 (HOT | ZONE | COLD)
+function scoreZone(p) {
+    if (!p) return { pill: "?", kind: "unknown", text: "", metric: "", pos: -1, est: "" }
+    var z = p.hzZone, s = p.insolUsed, L = _limitsFor(p)
+    var metric = isNull(s) ? "" : _grouped(fmtInsol(s).replace(" \u00d7 Earth", "")) + "\u00d7 Earth sunlight"
+    var pill = "?", kind = "unknown", text = "Not enough star data", pos = -1
+    if (z === "conservative") { pill = "YES"; kind = "yes"; text = "Right distance for liquid water" }
+    else if (z === "optimistic") {
+        pill = "MAYBE"; kind = "part"
+        if (!isNull(s) && L) text = s > Math.sqrt(L.inner * L.outer) ? "At the warm edge of the water zone" : "At the cool edge of the water zone"
+    } else if (z === "outside") {
+        if (!isNull(s) && L && s < L.outer) { pill = "COLD"; kind = "no"; text = "Too far \u2014 frozen" }
+        else if (!isNull(s) && L) { pill = "HOT"; kind = "no"; text = "Way too close \u2014 scorching" }
+        else { pill = "NO"; kind = "no"; text = "Outside the water zone" }
+    }
+    if (z !== "unknown" && z !== undefined && !isNull(s) && L && s > 0) {
+        var ls = Math.log(s), li = Math.log(L.inner), lo = Math.log(L.outer)
+        if (s > L.inner) pos = 0.33 * Math.max(0.05, 1 - Math.min(1, (ls - li) / Math.log(50)))
+        else if (s >= L.outer) pos = 0.33 + 0.34 * (li - ls) / (li - lo)
+        else pos = 0.67 + 0.33 * Math.min(0.95, Math.max(0.05, (lo - ls) / Math.log(50)))
+    }
+    return { pill: pill, kind: kind, text: text, metric: metric, pos: pos, est: _estTag(p) }
+}
+
+// Surface row
+function scoreSize(p) {
+    if (!p) return { pill: "?", kind: "unknown", text: "", metric: "" }
+    var s = p.sizeClass, r = p.pl_rade
+    var metric = isNull(r) ? "" : _grouped(fixed(r, r >= 10 ? 1 : 2)) + "\u00d7 Earth width"
+    if (s === "rocky") return { pill: "ROCKY", kind: "yes", text: "Likely rocky, near Earth size", metric: metric }
+    if (s === "transitional") return { pill: "MAYBE", kind: "part", text: "Between rocky & gas", metric: metric }
+    if (s === "large") return { pill: "GAS/ICE", kind: "no", text: "Likely gas or ice giant", metric: metric }
+    return { pill: "?", kind: "unknown", text: "Size not measured", metric: metric }
+}
+
+// Temperature row: leads with degrees C; Kelvin in parentheses. Thresholds = goldilocks.py TEMP_MIN 175 K / TEMP_MAX 320 K.
+function scoreTemp(p) {
+    if (!p || isNull(p.pl_eqt)) return { pill: "?", kind: "unknown", text: NULL, metric: "" }
+    var k = p.pl_eqt, c = k - 273
+    var deg = _grouped(fixed(c, 0)) + " \u00b0C"
+    var pill, kind, feel
+    if (k >= TEMP_MIN && k <= TEMP_MAX) {
+        pill = "MILD"; kind = "yes"; feel = c >= 0 && c <= 40 ? "comfortable" : c > 40 ? "warm" : "chilly"
+    } else if (k > TEMP_MAX) {
+        kind = "no"
+        if (c >= 100) { pill = "HOT"; feel = "scorching" } else { pill = "WARM"; feel = "warm" }
+    } else {
+        pill = "COLD"; kind = "no"; feel = "frozen"
+    }
+    return { pill: pill, kind: kind, text: deg + " \u00b7 " + feel, metric: "(" + _grouped(fmtTempK(k)) + ")" }
+}
+
+function scorecard(p) {
+    var z = scoreZone(p), s = scoreSize(p), t = scoreTemp(p)
+    return [
+        { label: "Water zone", pill: z.pill, kind: z.kind, text: z.text, metric: z.metric, pos: z.pos, est: z.est },
+        { label: "Surface", pill: s.pill, kind: s.kind, text: s.text, metric: s.metric, pos: -1, est: "" },
+        { label: "Temp", pill: t.pill, kind: t.kind, text: t.text, metric: t.metric, pos: -1, est: "" }
+    ]
+}
+
+function verdictText(p) { return "Goldilocks: " + (p && p.goldilocks ? p.goldilocks : "?") }

@@ -7,8 +7,9 @@ A bar widget for Omarchy that tracks confirmed exoplanets from the official NASA
 ## What it shows
 
 - **Bar icon:** A single monochrome icon, a solid host world with a tilted orbit and a small orbiting planet, drawn in your theme's bar colour. It fills the full bar height and is centred in the bar. It shows no count and no dot; the confirmed planet count is in the panel header.
-- **Hologram accent:** Press `g` (`G`) to switch the orbit map to the hologram look used by Solar Scope and Asteroid Radar: a cyan glow (`#3fd8ff` on dark themes, a darker cyan on light themes). A small `HOLO` badge appears in the header while it is on. Press `g` again to switch back. The `hologram` setting chooses whether it starts on.
-- **Orbit map:** A moving vector diagram of the selected planet's host star, its habitable (Goldilocks) zone band, and its orbit drawn from real archive values. Orbit motion is **stylized** (every planet takes the same 48 seconds for one full loop, whatever its real orbital period, so you can see it move smoothly) and pauses automatically after 20 seconds of idle time or when you close the panel.
+- **Hologram mode (on by default):** The panel opens in the Asteroid Radar-style hologram look: cyan text and glow (`#3fd8ff` on dark themes, a darker cyan on light themes), faint scanlines, an occasional shine sweep or flicker, and a glowing orbit map. The `HOLO` pill in the top-right corner shows whether it is on. Click the `HOLO` pill or press `g` (`G`) to switch it off or on; your choice is remembered. Set `hologram` to `false` in settings to start without it.
+- **Orbit map:** A moving vector diagram of the selected planet's host star, its water (Goldilocks) zone band, and its orbit drawn from real archive values. Every planet uses the same unified radar style. When a straight (linear) scale would squash the orbit or the water zone, the map switches to a `log scale`, shown as a small caption. If the archive lacks the star data needed to work out the water zone, the map shows a dashed `water zone data unavailable` note instead of a band. Orbit motion is **stylized** (every planet takes the same 48 seconds for one full loop, whatever its real orbital period, so you can see it move smoothly) and pauses automatically after 20 seconds of idle time or when you close the panel.
+- **Scorecard:** Under the map, a plain-English scorecard sums up the selected planet in three rows: `Water zone` (is it in the zone where liquid water could exist, with a `HOT | ZONE | COLD` bar showing where it sits), `Surface` (likely rocky, in between, or gas/ice) and `Temp` (temperature in °C first, with Kelvin in brackets).
 - **Three pages** (always opens on page 1):
   1. **Latest** — newest discovery publications first, with a `NEW` tag for planets added after the bundled snapshot.
   2. **Goldilocks** — planets with a `YES` or `MAYBE` Goldilocks badge, closest first.
@@ -59,7 +60,7 @@ Badges:
 | `↑` / `↓` or `j` / `k` | Select previous / next planet |
 | `PageUp` / `PageDown` / `Home` | Jump 10 rows / jump to top |
 | `Enter` | Expand / collapse planet details |
-| `g` / `G` | Toggle hologram accent (shows the `HOLO` badge) |
+| `g` / `G`, or click the `HOLO` pill | Turn hologram mode off or on |
 | `r` | Force refresh now |
 | `/` | Start search (type to filter the current page) |
 | `Backspace` | While searching: delete the last search character |
@@ -71,7 +72,7 @@ Badges:
 |---|---|---|
 | `refreshHours` | `24` | Auto-refresh interval in hours (1–168) |
 | `showNewBadges` | `true` | Show `NEW` tags for recently added planets |
-| `hologram` | `false` | Start in hologram accent mode |
+| `hologram` | `true` | Start in hologram mode (on by default since v1.2.0) |
 
 ## Install (Omarchy)
 
@@ -79,4 +80,4 @@ Copy this plugin folder into your Omarchy plugins directory (for example `~/.con
 
 ## Data credits & license
 
-All planet data comes from the NASA Exoplanet Archive (`pscomppars`). See `DATA-CREDITS.md` for full citations, retrieval date, and exact counts. Licensed under the MIT License (see `LICENSE`). The hologram glow parameters come from Asteroid Radar (MIT); see `THIRD_PARTY.md`.
+All planet data comes from the NASA Exoplanet Archive (`pscomppars`). See `DATA-CREDITS.md` for full citations, retrieval date, and exact counts. Licensed under the MIT License (see `LICENSE`). The hologram mode is adapted from Asteroid Radar (MIT); see `THIRD_PARTY.md`.
