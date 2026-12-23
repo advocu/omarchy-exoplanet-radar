@@ -31,8 +31,10 @@ Item {
     property bool detailOpen: false
     property alias orbitMap: map       // harness access to the map state
     readonly property bool lightBackground: 0.2126 * background.r + 0.7152 * background.g + 0.0722 * background.b > 0.5
-    // holo: theme accent on dark backgrounds; on light backgrounds the accent is darkened until it reads
-    readonly property color holoInk: lightBackground ? Qt.darker(accent, 2.4) : accent
+    // holo: hologram cyan #3fd8ff on dark backgrounds (Solar Scope / Asteroid Radar holoGlow);
+    // on light backgrounds a darker cyan so text stays readable
+    readonly property color holoGlow: lightBackground ? "#0a6f8a" : "#3fd8ff"
+    readonly property color holoInk: holoGlow
     readonly property color ink: holo ? holoInk : fg
     readonly property var planets: catalog ? catalog.planets : []
     readonly property var pageNames: ["Latest", "Goldilocks", "Closest"]
@@ -189,9 +191,28 @@ Item {
                 text: "EXOPLANET RADAR"; color: root.ink; font.family: root.fontFamily; font.pixelSize: 14; font.bold: true
                 anchors.verticalCenter: parent.verticalCenter
             }
+            Rectangle {  // HOLO pill badge (Asteroid Radar / Solar Scope look), only in holo mode
+                id: holoPill
+                visible: root.holo
+                objectName: "holoPill"
+                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                width: holoPillText.implicitWidth + 12; height: holoPillText.implicitHeight + 4
+                radius: height / 2
+                color: Qt.rgba(root.holoGlow.r, root.holoGlow.g, root.holoGlow.b, 0.15)
+                border.width: 1
+                border.color: Qt.rgba(root.holoGlow.r, root.holoGlow.g, root.holoGlow.b, 0.7)
+                Text {
+                    id: holoPillText
+                    anchors.centerIn: parent
+                    textFormat: Text.PlainText
+                    text: "HOLO"; color: root.ink
+                    font.family: root.fontFamily; font.pixelSize: 9; font.bold: true
+                }
+            }
             Text {
                 textFormat: Text.PlainText
-                anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                anchors.right: root.holo ? holoPill.left : parent.right; anchors.rightMargin: root.holo ? 8 : 0
+                anchors.verticalCenter: parent.verticalCenter
                 text: F.fmtInt(root.planets.length) + " confirmed"
                 color: root.ink; opacity: 0.55; font.family: root.fontFamily; font.pixelSize: 11
             }

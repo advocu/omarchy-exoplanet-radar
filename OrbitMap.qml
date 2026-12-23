@@ -7,6 +7,7 @@ pragma ComponentBehavior: Bound
 // Motion only while `opened` is true; rests after spinIdleMs (20 s) without input.
 import QtQuick
 import QtQuick.Shapes
+import QtQuick.Effects
 import "Formatters.js" as F
 
 Item {
@@ -25,8 +26,14 @@ Item {
     // ---- state
     property color background: "#101315"   // panel background, used to pick a readable holo colour
     readonly property bool lightBackground: 0.2126 * background.r + 0.7152 * background.g + 0.0722 * background.b > 0.5
-    // holo: theme accent on dark backgrounds; on light backgrounds the accent is darkened until it reads
-    readonly property color holoInk: lightBackground ? Qt.darker(accent, 2.4) : accent
+    // holo: hologram cyan #3fd8ff on dark backgrounds (Solar Scope / Asteroid Radar holoGlow);
+    // on light backgrounds a darker cyan so lines and text stay readable
+    readonly property color holoGlow: lightBackground ? "#0a6f8a" : "#3fd8ff"
+    readonly property color holoInk: holoGlow
+    // MultiEffect needs a GPU scene graph; on the software renderer (offscreen QA) it draws nothing,
+    // so soft halo strokes stand in there. GPU (the real bar): the Asteroid Radar glow.
+    readonly property bool glowFx: holo && GraphicsInfo.api !== GraphicsInfo.Software
+    readonly property bool haloOn: holo && !glowFx
     readonly property color ink: holo ? holoInk : fg
     property real angle: -Math.PI / 3  // selected planet's drawn angle (radians)
     property bool spinAwake: false
@@ -105,6 +112,48 @@ Item {
     }
 
     function alpha(a) { return Qt.rgba(root.ink.r, root.ink.g, root.ink.b, a) }
+    function glow(a) { return Qt.rgba(root.holoGlow.r, root.holoGlow.g, root.holoGlow.b, a) }
+
+    // GPU holo glow: a blurred copy of the map drawn behind it (Asteroid Radar recipe)
+    layer.enabled: root.glowFx
+    layer.effect: MultiEffect {
+        shadowEnabled: true
+        shadowColor: root.holoGlow
+        shadowOpacity: 1
+        shadowBlur: 0.7
+        blurMax: 20
+        shadowHorizontalOffset: 0
+        shadowVerticalOffset: 0
+        brightness: 0.08
+    }
+
+    Shape {  // software-renderer holo halo under the orbits
+        id: orbitHalo
+        anchors.fill: parent
+        preferredRendererType: Shape.CurveRenderer
+        visible: root.haloOn && root.planet !== null
+        ShapePath {
+            strokeColor: root.glow(0.10); strokeWidth: 6; fillColor: "transparent"
+            PathMultiline {
+                paths: root.model.sibs.map(function (s) {
+                    var r = root.px(s.au), pts = []
+                    for (var k = 0; k <= 96; k++) { var a = k / 96 * 2 * Math.PI; pts.push(Qt.point(root.cx + r * Math.cos(a), root.cy + r * Math.sin(a))) }
+                    return pts
+                })
+            }
+        }
+        ShapePath {
+            strokeColor: root.glow(0.16); strokeWidth: 7; fillColor: "transparent"
+            PathMultiline {
+                paths: {
+                    if (root.model.orbitAu === null) return []
+                    var r = root.px(root.model.orbitAu), pts = []
+                    for (var k = 0; k <= 128; k++) { var a = k / 128 * 2 * Math.PI; pts.push(Qt.point(root.cx + r * Math.cos(a), root.cy + r * Math.sin(a))) }
+                    return [pts]
+                }
+            }
+        }
+    }
 
     Shape {
         id: shape
@@ -191,6 +240,14 @@ Item {
             x: root.cx + r * Math.cos(a) - 2
             y: root.cy + r * Math.sin(a) - 2
         }
+    }
+    Rectangle {  // software-renderer holo halo around the selected planet marker
+        visible: root.haloOn && planetDot.visible
+        readonly property real r: root.px(root.model.orbitAu || 0)
+        width: 19; height: 19; radius: 9.5
+        color: root.glow(0.22)
+        x: root.cx + r * Math.cos(root.angle) - 9.5
+        y: root.cy + r * Math.sin(root.angle) - 9.5
     }
     // selected planet dot
     Rectangle {

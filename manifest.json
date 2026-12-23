@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.advocu.exoplanet-radar",
   "name": "Exoplanet Radar",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "author": "Suyash Verma",
   "description": "Confirmed exoplanets from the NASA Exoplanet Archive in your bar: live orbit diagrams, Goldilocks checklist, and daily auto-refresh.",
   "kinds": [
@@ -13,7 +13,7 @@
   },
   "barWidget": {
     "displayName": "Exoplanet Radar",
-    "description": "Star-and-ring icon with confirmed planet count; opens an orbit map and three pages (Latest, Goldilocks, Closest).",
+    "description": "Monochrome exoplanet-orbit icon; opens an orbit map and three pages (Latest, Goldilocks, Closest).",
     "category": "Info",
     "defaultSection": "right",
     "allowMultiple": false,

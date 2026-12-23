@@ -470,20 +470,23 @@ Panel {
         }
     }
 
-    // ---- Bar pill
+    // Full bar height, like Omarchy's own bar widgets (Ui/WidgetButton.qml: bar ? bar.barSize : Style.bar.sizeHorizontal).
+    // The bar's GridLayout top-aligns plugin slots, so a slot shorter than the bar (the old statusSlot = 21 px)
+    // put the icon above the bar's centre line.
+    readonly property int barThickness: root.bar ? root.bar.barSize : Commons.Style.bar.sizeHorizontal
+
+    // Icon-only bar mark (BarWidget.qml draws no count and no dot). It fills the slot and
+    // scales with the slot, so it is drawn at ~85% of the bar thickness and centred in the bar.
     Item {
         id: button
         anchors.fill: parent
-        implicitWidth: Math.max(Commons.Style.bar.statusSlot, barContent.implicitWidth + 10)
-        implicitHeight: Math.max(Commons.Style.bar.statusSlot, barContent.implicitHeight)
+        implicitWidth: Math.max(root.barThickness, barContent.implicitWidth + 8)
+        implicitHeight: root.barThickness
 
         Local.BarWidget {
             id: barContent
-            anchors.centerIn: parent
+            anchors.fill: parent
             foreground: root.foreground
-            size: 14
-            count: root.planetCount
-            newCount: root.barNewCount
             fontFamily: root.fontFamily
             onPressed: function(b) { root.triggerPress(b) }
         }

@@ -6,7 +6,8 @@ A bar widget for Omarchy that tracks confirmed exoplanets from the official NASA
 
 ## What it shows
 
-- **Bar pill:** A tiny star-and-ring vector icon with the count of confirmed non-disputed exoplanets, plus a small dot when newly published planets arrive since the last time you opened the panel.
+- **Bar icon:** A single monochrome icon, a solid host world with a tilted orbit and a small orbiting planet, drawn in your theme's bar colour. It fills the full bar height and is centred in the bar. It shows no count and no dot; the confirmed planet count is in the panel header.
+- **Hologram accent:** Press `g` (`G`) to switch the orbit map to the hologram look used by Solar Scope and Asteroid Radar: a cyan glow (`#3fd8ff` on dark themes, a darker cyan on light themes). A small `HOLO` badge appears in the header while it is on. Press `g` again to switch back. The `hologram` setting chooses whether it starts on.
 - **Orbit map:** A moving vector diagram of the selected planet's host star, its habitable (Goldilocks) zone band, and its orbit drawn from real archive values. Orbit motion is **stylized** (every planet takes the same 48 seconds for one full loop, whatever its real orbital period, so you can see it move smoothly) and pauses automatically after 20 seconds of idle time or when you close the panel.
 - **Three pages** (always opens on page 1):
   1. **Latest** — newest discovery publications first, with a `NEW` tag for planets added after the bundled snapshot.
@@ -52,13 +53,13 @@ Badges:
 
 | Input | Action |
 |---|---|
-| Left-click bar pill | Open / close panel |
-| Middle-click bar pill | Force refresh now |
+| Left-click bar icon | Open / close panel |
+| Middle-click bar icon | Force refresh now |
 | `1` / `2` / `3` | Switch between Latest, Goldilocks, Closest |
 | `↑` / `↓` or `j` / `k` | Select previous / next planet |
 | `PageUp` / `PageDown` / `Home` | Jump 10 rows / jump to top |
 | `Enter` | Expand / collapse planet details |
-| `g` | Toggle hologram accent |
+| `g` / `G` | Toggle hologram accent (shows the `HOLO` badge) |
 | `r` | Force refresh now |
 | `/` | Start search (type to filter the current page) |
 | `Backspace` | While searching: delete the last search character |
@@ -69,7 +70,7 @@ Badges:
 | Key | Default | Meaning |
 |---|---|---|
 | `refreshHours` | `24` | Auto-refresh interval in hours (1–168) |
-| `showNewBadges` | `true` | Show `NEW` tags and bar dot for recently added planets |
+| `showNewBadges` | `true` | Show `NEW` tags for recently added planets |
 | `hologram` | `false` | Start in hologram accent mode |
 
 ## Install (Omarchy)
@@ -78,4 +79,4 @@ Copy this plugin folder into your Omarchy plugins directory (for example `~/.con
 
 ## Data credits & license
 
-All planet data comes from the NASA Exoplanet Archive (`pscomppars`). See `DATA-CREDITS.md` for full citations, retrieval date, and exact counts. Licensed under the MIT License (see `LICENSE`).
+All planet data comes from the NASA Exoplanet Archive (`pscomppars`). See `DATA-CREDITS.md` for full citations, retrieval date, and exact counts. Licensed under the MIT License (see `LICENSE`). The hologram glow parameters come from Asteroid Radar (MIT); see `THIRD_PARTY.md`.
