@@ -9,7 +9,7 @@ var EARTH_MASSES_PER_JUPITER = 317.8
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 function isNull(v) {
-    return v === null || v === undefined || (typeof v === "number" && !isFinite(v))   // null, NaN, +/-Infinity
+    return typeof v !== "number" || !isFinite(v)   // null, undefined, NaN, +/-Infinity, and any non-number (strings, objects, booleans)
 }
 
 function _group(intPart) {
@@ -149,7 +149,12 @@ function fmtAu(au) {
 }
 
 function fmtTempK(k) { return isNull(k) ? NULL : fixed(k, 0) + " K" }
-function fmtTempC(k) { return isNull(k) ? NULL : fixed(k - 273, 0) + " \u00b0C" }
+function fmtTempC(k) { return isNull(k) ? NULL : _degC(k) + " \u00b0C" }
+// whole degrees C; a small negative value that rounds to zero shows "0", never "-0"
+function _degC(k) {
+    var s = _grouped(fixed(k - 273, 0))
+    return s === "-0" ? "0" : s
+}
 function fmtTempDetail(k) { return isNull(k) ? NULL : fmtTempK(k) + " (" + fmtTempC(k) + ")" }
 
 function fmtInsol(s) {
@@ -273,11 +278,13 @@ function fmtClass(s) {
     return s === "Sub-Neptune/Neptune" ? "Sub-Neptune" : String(s)
 }
 
+function _digits(s) { return /^\d+$/.test(String(s)) }
 function fmtPubdate(ym) {
     if (!ym) return NULL
     var p = String(ym).split("-")
+    if (p.length < 2 || !_digits(p[0]) || !_digits(p[1])) return NULL
     var m = parseInt(p[1], 10)
-    if (p.length < 2 || !(m >= 0 && m <= 12)) return NULL
+    if (!(m >= 0 && m <= 12)) return NULL
     if (m === 0) return String(parseInt(p[0], 10))   // archive "YYYY-00" means month unknown -> "YYYY"
     return MONTHS[m - 1] + " " + parseInt(p[0], 10)
 }
@@ -285,9 +292,11 @@ function fmtPubdate(ym) {
 function fmtDate(ymd) {  // "2026-12-21" -> "21 Dec 2026"
     if (!ymd) return NULL
     var p = String(ymd).split("-")
-    var m = parseInt(p[1], 10)
-    if (p.length < 3 || !(m >= 1 && m <= 12)) return fmtPubdate(ymd)
-    return parseInt(p[2], 10) + " " + MONTHS[m - 1] + " " + parseInt(p[0], 10)
+    if (p.length < 3) return fmtPubdate(ymd)
+    if (!_digits(p[0]) || !_digits(p[1]) || !_digits(p[2])) return NULL
+    var m = parseInt(p[1], 10), d = parseInt(p[2], 10)
+    if (!(m >= 1 && m <= 12) || !(d >= 1 && d <= 31)) return NULL
+    return d + " " + MONTHS[m - 1] + " " + parseInt(p[0], 10)
 }
 
 // ---------------------------------------------------------------- habitable zone (Kopparapu 2013/2014)
@@ -481,7 +490,7 @@ function _estTag(p) { return (p && (p.insolEstimated || p.teffApprox)) ? "est." 
 function scoreZone(p) {
     if (!p) return { pill: "?", kind: "unknown", text: "", metric: "", pos: -1, est: "" }
     var z = p.hzZone, s = p.insolUsed, L = _limitsFor(p)
-    var metric = isNull(s) ? "" : _grouped(fmtInsol(s).replace(" \u00d7 Earth", "")) + "\u00d7 Earth sunlight"
+    var metric = isNull(s) ? "" : (s > 0 && s < 0.005 ? "<0.01" : _grouped(fmtInsol(s).replace(" \u00d7 Earth", ""))) + "\u00d7 Earth sunlight"
     var pill = "?", kind = "unknown", text = "Not enough star data", pos = -1
     if (z === "conservative") { pill = "YES"; kind = "yes"; text = "Right distance for liquid water" }
     else if (z === "optimistic") {
@@ -516,7 +525,7 @@ function scoreSize(p) {
 function scoreTemp(p) {
     if (!p || isNull(p.pl_eqt)) return { pill: "?", kind: "unknown", text: NULL, metric: "" }
     var k = p.pl_eqt, c = k - 273
-    var deg = _grouped(fixed(c, 0)) + " \u00b0C"
+    var deg = _degC(k) + " \u00b0C"
     var pill, kind, feel
     if (k >= TEMP_MIN && k <= TEMP_MAX) {
         pill = "MILD"; kind = "yes"; feel = c >= 0 && c <= 40 ? "comfortable" : c > 40 ? "warm" : "chilly"
@@ -545,10 +554,148 @@ function tableZone(p) { return p ? scoreZone(p).pill : "?" }        // YES / MAY
 function tableSurface(p) { return p ? scoreSize(p).pill : "?" }     // ROCKY / MAYBE / GAS/ICE / ?
 function tableTemp(p) {                                             // "1,471 °C" / "-55 °C" / em dash
     if (!p || isNull(p.pl_eqt)) return NULL
-    return _grouped(fixed(p.pl_eqt - 273, 0)) + " \u00b0C"
+    return _degC(p.pl_eqt) + " \u00b0C"
 }
 function tableSize(p) {                                             // "1.0× Earth" / "12.1× Earth" / em dash
     if (!p || isNull(p.pl_rade)) return NULL
     var r = p.pl_rade
     return _grouped(fixed(r, 1)) + "\u00d7 Earth"   // one decimal: "1.0× Earth", "12.1× Earth"
+}
+
+// ---------------------------------------------------------------- v1.4.0 differentiating table cells + star type
+// Table units are short so 7 columns fit: "× E" = times Earth, "× J" = times Jupiter (spelled out in Enter details).
+function colSize(p) {                       // "1.02× E" / "12.1× E" / em dash
+    if (!p || isNull(p.pl_rade)) return NULL
+    var r = p.pl_rade
+    return _grouped(fixed(r, r < 10 ? 2 : 1)) + "\u00d7 E"
+}
+function colYear(p) {                       // orbital period: "14.4 h" / "3.2 d" / "267 d" / "1.8 yr" / "1,200 yr"
+    if (!p || isNull(p.pl_orbper) || p.pl_orbper <= 0) return NULL
+    var d = p.pl_orbper
+    if (d < 1) {
+        var h = fixed(d * 24, 1)
+        return Number(h) >= 23.95 ? "1.0 d" : h + " h"   // 0.998 d would read "24.0 h"
+    }
+    if (d < 365.25) {
+        if (d < 100) {
+            var s1 = fixed(d, 1)
+            if (Number(s1) < 100) return s1 + " d"
+        }
+        var s0 = fixed(d, 0)
+        return Number(s0) >= 365.25 ? "1.0 yr" : _grouped(s0) + " d"
+    }
+    var y = d / 365.25
+    return _grouped(fixed(y, y < 100 ? 1 : 0)) + " yr"
+}
+function massKind(prov) {                   // "min" (Msini) | "est" (M-R relationship) | "measured" | ""
+    if (prov === null || prov === undefined || prov === "") return ""
+    var s = String(prov)
+    if (/^msin\s*\(?i\)?$/i.test(s)) return "min"
+    if (/m-r/i.test(s)) return "est"
+    return "measured"
+}
+function _massNumber(m, shortUnit) {
+    if (m < EARTH_MASSES_PER_JUPITER) return _grouped(fixed(m, m < 10 ? 2 : 1)) + (shortUnit ? "\u00d7 E" : "\u00d7 Earth")
+    var mj = m / EARTH_MASSES_PER_JUPITER
+    return _grouped(fixed(mj, mj < 10 ? 2 : 1)) + (shortUnit ? "\u00d7 J" : "\u00d7 Jupiter")
+}
+function colMass(p) {                       // "\u22651.07× E" / "~1.30× E" / "12.4× E" / "4.20× J" / em dash
+    if (!p || isNull(p.pl_bmasse)) return NULL
+    var k = massKind(p.pl_bmassprov)
+    return (k === "min" ? "\u2265" : k === "est" ? "~" : "") + _massNumber(p.pl_bmasse, true)
+}
+function massLong(p) {                      // details: "\u22651.06× Earth" / "15.46× Jupiter"
+    if (!p || isNull(p.pl_bmasse)) return NULL
+    var k = massKind(p.pl_bmassprov)
+    return (k === "min" ? "\u2265" : k === "est" ? "~" : "") + _massNumber(p.pl_bmasse, false)
+}
+function massProvenanceText(p) {            // plain English provenance for Enter details
+    if (!p || isNull(p.pl_bmasse)) return "mass not measured"
+    var k = massKind(p.pl_bmassprov)
+    if (k === "min") return "minimum mass (Msini)"
+    if (k === "est") return "estimated from size (M-R)"
+    if (k === "measured") return "measured mass"
+    return "mass method unknown"
+}
+function colSunlight(p) {                   // "0.64× E" / "1,543× E" / em dash (insolUsed = NASA insolation or the documented estimate)
+    if (!p) return NULL
+    var s = !isNull(p.insolUsed) ? p.insolUsed : p.pl_insol
+    if (isNull(s)) return NULL
+    if (s > 0 && s < 0.005) return "<0.01\u00d7 E"   // tiny but not zero
+    return _grouped(fmtInsol(s).replace(" \u00d7 Earth", "")) + "\u00d7 E"
+}
+
+// Spectral type: decode HTML entities (11 NASA rows carry "&plusmn;"), then read the class letter and luminosity class.
+var HTML_NAMED = { plusmn: "\u00b1", amp: "&", lt: "<", gt: ">", nbsp: " ", deg: "\u00b0", minus: "-", ndash: "-", mdash: "-" }
+function decodeEntities(s) {
+    if (s === null || s === undefined) return ""
+    s = String(s)
+    s = s.replace(/&#x([0-9a-f]+);?/gi, function (_, h) { return String.fromCharCode(parseInt(h, 16)) })
+    s = s.replace(/&#(\d+);?/g, function (_, d) { return String.fromCharCode(parseInt(d, 10)) })
+    s = s.replace(/&([a-z]+)(;|(?![a-z]))/gi, function (m, n) { var k = n.toLowerCase(); return HTML_NAMED.hasOwnProperty(k) ? HTML_NAMED[k] : "" })
+    return s.replace(/&/g, "")
+}
+var STAR_WORDS = { O: "blue", B: "blue-white", A: "white", F: "yellow-white", G: "Sun-like", K: "orange", M: "red" }
+function _letterFromTeff(t) {
+    if (t >= 30000) return "O"
+    if (t >= 10000) return "B"
+    if (t >= 7500) return "A"
+    if (t >= 6000) return "F"
+    if (t >= 5200) return "G"
+    if (t >= 3700) return "K"
+    if (t >= 2400) return "M"
+    return "L"
+}
+// returns { letter, giant, whiteDwarf, brown } or null
+function spectralInfo(p) {
+    if (!p) return null
+    var raw = p.st_spectype
+    if (raw !== null && raw !== undefined && String(raw).trim() !== "") {
+        var s = decodeEntities(raw).trim()
+        var up = s.toUpperCase()
+        if (/^(WD|D[ABCOQZX])\b/.test(up) || up === "D") return { letter: "D", giant: false, whiteDwarf: true, brown: false }
+        var m = up.match(/^\s*([OBAFGKMLTYS])(?![A-Z]*\s*D)/)
+        if (m) {
+            var letter = m[1]
+            // luminosity class: roman numerals after the subclass; III / II / I = giant, IV = subgiant, V = dwarf
+            var rest = up.slice(m.index + 1)
+            var lm = rest.match(/(^|[^IVX])(IV|III|II|VI|I|V)/)
+            var lum = lm ? lm[2] : ""
+            var brown = letter === "L" || letter === "T" || letter === "Y"
+            return { letter: letter, giant: lum === "III" || lum === "II" || lum === "I", whiteDwarf: false, brown: brown, lum: lum }
+        }
+    }
+    if (!isNull(p.st_teff)) {
+        var L = _letterFromTeff(p.st_teff)
+        return { letter: L, giant: false, whiteDwarf: false, brown: L === "L", lum: "" }
+    }
+    return null
+}
+function starType(p) {                      // "red dwarf" / "orange giant" / "Sun-like" / "white dwarf" / "brown dwarf" / em dash
+    var i = spectralInfo(p)
+    if (!i) return NULL
+    if (i.whiteDwarf) return "white dwarf"
+    if (i.brown) return "brown dwarf"
+    var w = STAR_WORDS[i.letter] || ""
+    if (w === "") return NULL
+    if (i.giant) return w + " giant"
+    if (i.letter === "M") return "red dwarf"
+    return w
+}
+function starTypeDetail(p) {                // "red dwarf (M5.5 V)"; the spectral text is entity-decoded
+    var t = starType(p)
+    var raw = p ? p.st_spectype : null
+    if (raw === null || raw === undefined || typeof raw !== "string" || raw.trim() === "") return t
+    var s = decodeEntities(raw).replace(/\s+/g, " ").trim()
+    return t === NULL ? s : t + " (" + s + ")"
+}
+function sizeLong(p) {
+    if (!p || isNull(p.pl_rade)) return NULL
+    var r = p.pl_rade
+    return _grouped(fixed(r, r < 10 ? 2 : 1)) + "\u00d7 Earth"
+}
+function earthCompareLine(p) {              // scorecard: "1.02× Earth · year 11.2 d · \u22651.06× Earth mass · red dwarf"
+    if (!p) return ""
+    var mass = isNull(p.pl_bmasse) ? NULL : massLong(p) + " mass"
+    return sizeLong(p) + " \u00b7 year " + colYear(p) + " \u00b7 " + mass + " \u00b7 " + starType(p)
 }

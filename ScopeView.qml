@@ -49,15 +49,52 @@ Item {
     // ---- instant "/" search: filters the current page by planet or star system name
     property bool searchActive: false
     property string searchQuery: ""
+    // ---- v1.4.0 "s" sort cycle: default -> distance up -> size down -> year up -> mass/sunlight down -> temp down -> default
+    property int sortStep: 0
+    readonly property var sortCycle: page === 2 ? ["default", "distance", "size", "year", "sunlight", "temp"]
+                                                : ["default", "distance", "size", "year", "mass", "temp"]
+    readonly property string sortKey: sortCycle[sortStep] || "default"
+    readonly property bool sortAsc: sortKey === "distance" || sortKey === "year"
+    readonly property string sortLabel: sortKey === "default" ? "" : "sort: " + sortKey + (sortAsc ? " ↑" : " ↓")
+    function sortValue(p, key) {
+        if (!p) return null
+        var v = key === "distance" ? p.distLy : key === "size" ? p.pl_rade : key === "year" ? p.pl_orbper
+              : key === "mass" ? p.pl_bmasse : key === "sunlight" ? (F.isNull(p.insolUsed) ? p.pl_insol : p.insolUsed)
+              : key === "temp" ? p.pl_eqt : null
+        return F.isNull(v) ? null : v
+    }
+    function cycleSort() {
+        var name = currentName()
+        sortStep = (sortStep + 1) % sortCycle.length
+        // keep the same planet selected; it moves to its new row
+        var order = pageOrder
+        for (var i = 0; i < order.length; i++)
+            if (planets[order[i]] && planets[order[i]].pl_name === name) { selectedRow = i; break }
+        Qt.callLater(function () { list.follow() })
+        wake()
+    }
     readonly property var pageOrder: {
         var base = baseOrder
         var q = searchActive ? searchQuery.trim().toLowerCase() : ""
-        if (q === "") return base
         var out = []
         for (var i = 0; i < base.length; i++) {
             var p = planets[base[i]]
             if (!p) continue
-            if (String(p.pl_name || "").toLowerCase().indexOf(q) >= 0 || String(p.hostname || "").toLowerCase().indexOf(q) >= 0) out.push(base[i])
+            if (q === "" || String(p.pl_name || "").toLowerCase().indexOf(q) >= 0 || String(p.hostname || "").toLowerCase().indexOf(q) >= 0) out.push(base[i])
+        }
+        var key = sortKey
+        if (key !== "default" && out.length > 1) {
+            var asc = sortAsc, rows = []
+            for (var j = 0; j < out.length; j++) rows.push({ id: out[j], pos: j, v: sortValue(planets[out[j]], key) })
+            rows.sort(function (a, b) {   // stable; missing values always last
+                if (a.v === null || b.v === null) {
+                    if (a.v === null && b.v === null) return a.pos - b.pos
+                    return a.v === null ? 1 : -1
+                }
+                if (a.v !== b.v) return asc ? a.v - b.v : b.v - a.v
+                return a.pos - b.pos
+            })
+            out = rows.map(function (r) { return r.id })
         }
         return out
     }
@@ -131,7 +168,7 @@ Item {
     function setPage(n) {
         n = parseInt(n)
         if (!(n >= 1 && n <= 3) || n === page) return
-        page = n; selectedRow = 0; detailOpen = false; rememberSelection(); wake()
+        page = n; selectedRow = 0; detailOpen = false; sortStep = 0; rememberSelection(); wake()
     }
     function selectRow(i) {
         if (!pageOrder.length) return
@@ -169,13 +206,14 @@ Item {
         if (key === Qt.Key_PageUp) { moveSelection(-10); return true }
         if (key === Qt.Key_Home) { selectRow(0); return true }
         if (key === Qt.Key_Return || key === Qt.Key_Enter) { toggleDetail(); return true }
+        if (t === "s" || key === Qt.Key_S) { cycleSort(); return true }
         if (t === "g") { holoToggleRequested(); wake(); return true }
         if (t === "r") { refreshRequested(); wake(); return true }
         return false
     }
     Keys.onPressed: function (e) { if (handleKey(e.key, e.text)) e.accepted = true; else wake() }
     focus: true
-    onOpenedChanged: if (opened) { page = 1; selectedRow = 0; detailOpen = false; searchActive = false; searchQuery = ""; rememberSelection(); forceActiveFocus() }
+    onOpenedChanged: if (opened) { page = 1; selectedRow = 0; detailOpen = false; sortStep = 0; searchActive = false; searchQuery = ""; rememberSelection(); forceActiveFocus() }
     Component.onCompleted: rememberSelection()
 
     Rectangle { anchors.fill: parent; color: root.background }
@@ -185,7 +223,7 @@ Item {
         id: header
         opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top
-        anchors.margins: 12
+        anchors.margins: root.sideMargin
         spacing: 1
         Item {
             width: parent.width; height: 24
@@ -245,10 +283,12 @@ Item {
     // wide (>= 660 px, default 760): map on the left (~275x240), scorecard on the right, one ~245 px band.
     // narrow (< 660 px): stacked, map above the scorecard.
     readonly property bool wide: root.width >= 660
+    // narrow panels use 8 px side margins so the 6-column table keeps planet >= 100 px and a clear gap after "star system"
+    readonly property int sideMargin: root.wide ? 12 : 8
     Item {
         id: hero
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: header.bottom; anchors.topMargin: 4
-        anchors.leftMargin: 12; anchors.rightMargin: 12
+        anchors.leftMargin: root.sideMargin; anchors.rightMargin: root.sideMargin
         height: root.wide ? 245 : map.height + 6 + strip.implicitHeight
         OrbitMap {
             id: map
@@ -317,16 +357,41 @@ Item {
                     textFormat: Text.PlainText
                     text: "NEW"; color: root.ink; font.family: root.fontFamily; font.pixelSize: 9
                 }
+                // host name and distance are separate items so a long host name can never eat distance digits
                 Text {
+                    id: headDist
+                    objectName: "headDist"
                     textFormat: Text.PlainText
-                    anchors.left: stripHead.showNew ? headNew.right : headBadge.right; anchors.leftMargin: stripHead.gap
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    horizontalAlignment: Text.AlignRight
-                    text: root.selectedPlanet ? root.selectedPlanet.hostname + " \u00b7 " + F.fmtLy(root.selectedPlanet.distLy) : ""
-                    elide: Text.ElideMiddle   // long host names keep their tail and the distance
+                    visible: !!root.selectedPlanet
+                    text: !root.selectedPlanet ? "" : (F.isNull(root.selectedPlanet.distLy) ? F.fmtLy(root.selectedPlanet.distLy) : "\u00b7 " + F.fmtLy(root.selectedPlanet.distLy))   // no stray separator when the distance is missing
+                    elide: Text.ElideNone   // the light-year distance is always shown in full
                     color: root.ink; opacity: 0.65; font.family: root.fontFamily; font.pixelSize: 13
                 }
+                Text {
+                    id: headHost
+                    objectName: "headHost"
+                    textFormat: Text.PlainText
+                    anchors.left: stripHead.showNew ? headNew.right : headBadge.right; anchors.leftMargin: stripHead.gap
+                    anchors.right: headDist.left; anchors.rightMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignRight
+                    visible: !!root.selectedPlanet
+                    text: root.selectedPlanet && root.selectedPlanet.hostname ? String(root.selectedPlanet.hostname) : ""
+                    elide: Text.ElideMiddle
+                    color: root.ink; opacity: 0.65; font.family: root.fontFamily; font.pixelSize: 13
+                }
+            }
+            Text {  // v1.4.0 one-line physical summary: size, year, mass, star type
+                id: compareLine
+                objectName: "compareLine"
+                width: parent.width
+                visible: !!root.selectedPlanet
+                textFormat: Text.PlainText
+                text: F.earthCompareLine(root.selectedPlanet)
+                elide: Text.ElideRight
+                color: root.ink; opacity: 0.8; font.family: root.fontFamily; font.pixelSize: 11
             }
             Repeater {
                 model: strip.checks
@@ -456,7 +521,7 @@ Item {
         id: whatsNew
         opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: hero.bottom
-        anchors.leftMargin: 12; anchors.rightMargin: 12
+        anchors.leftMargin: root.sideMargin; anchors.rightMargin: root.sideMargin
         readonly property bool shown: root.whatsNewText !== ""
         height: shown ? 20 : 0
         visible: shown
@@ -475,7 +540,7 @@ Item {
         id: tabs
         opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: whatsNew.bottom; anchors.topMargin: 6
-        anchors.leftMargin: 12; anchors.rightMargin: 12
+        anchors.leftMargin: root.sideMargin; anchors.rightMargin: root.sideMargin
         height: 28; spacing: 8
         Repeater {
             model: 3
@@ -498,12 +563,22 @@ Item {
         }
     }
 
+    Text {  // active sort, right end of the tab row, only while non-default
+        objectName: "sortIndicator"
+        anchors.right: tabs.right; anchors.verticalCenter: tabs.verticalCenter
+        opacity: root.holoContentOpacity * 0.85
+        visible: root.sortStep !== 0
+        textFormat: Text.PlainText
+        text: root.sortLabel
+        color: root.ink; font.family: root.fontFamily; font.pixelSize: 12
+    }
+
     // ------------------------------------------------------------ inline search bar (only while "/" search is active)
     Item {
         id: searchBar
         opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: tabs.bottom
-        anchors.leftMargin: 12; anchors.rightMargin: 12
+        anchors.leftMargin: root.sideMargin; anchors.rightMargin: root.sideMargin
         height: root.searchActive ? 26 : 0
         visible: root.searchActive
         Rectangle { anchors.fill: parent; anchors.topMargin: 2; radius: 3; color: "transparent"; border.width: 1; border.color: root.alpha(0.45) }
@@ -530,23 +605,27 @@ Item {
     // ------------------------------------------------------------ column header (v1.3.0: 7 columns on every page)
     // Short columns get fixed pixel room sized for 13 px monospace (headers 12 px); the planet and
     // star-system columns share the rest (54 / 46), so long catalogue names elide there, never the values.
+    // v1.4.0 columns: size, year, mass / sunlight replace the repeating water zone / surface / goldilocks pills.
+    // Value columns get fixed pixel room sized for the longest value in the whole catalog at 13 px monospace
+    // plus the cell gap (10 px wide, 8 px narrow); planet and star system share the rest.
     readonly property var columns: {
         var lw = Math.max(1, list.width - 2)
-        var dist = 84, zone = 90, surf = 76, temp = 82
-        var gold = 90, pub = 86, size = 98
-        if (!root.wide) {   // narrow fallback: 6 columns, value columns sized for 13 px text + 8 px gap
-            dist = 80, zone = 82, surf = 66, temp = 74
-        }
+        var wide = root.wide
+        var dist = wide ? 88 : 79
+        var size = wide ? 70 : 63, year = wide ? 104 : 102
+        var mass = wide ? 82 : 79, sun = wide ? 82 : 79, temp = wide ? 82 : 74, pub = 86
         var mid, last
-        if (page === 1)      { mid = [["water zone", zone], ["surface", surf], ["temp", temp]]; last = ["published", pub] }
-        else if (page === 2) { mid = [["goldilocks", gold], ["water zone", zone], ["surface", surf]]; last = ["temp", temp] }
-        else                 { mid = [["water zone", zone], ["surface", surf], ["temp", temp]]; last = ["size", size] }
+        if (page === 1)      { mid = [["size", size], ["year", year], ["mass", mass]]; last = ["published", pub] }
+        else if (page === 2) { mid = [["size", size], ["year", year], ["sunlight", sun]]; last = ["temp", temp] }
+        else                 { mid = [["size", size], ["year", year], ["mass", mass]]; last = ["temp", temp] }
         var px
-        if (!root.wide) {
-            // narrow: drop the page-specific 7th column (published / goldilocks / size); planet gets >= 100 px, star takes the rest
-            var restN = Math.max(60, lw - dist - zone - surf - temp)
-            var planetN = Math.max(Math.min(100, restN - 40), Math.round(restN * 0.55))
-            px = [["planet", planetN], ["star system", restN - planetN], ["distance", dist], ["water zone", zone], ["surface", surf], ["temp", temp]]
+        if (!wide) {
+            // narrow: drop the 7th column (published / temp); planet gets >= 100 px, star system takes the rest
+            var restN = Math.max(60, lw - dist - mid[0][1] - mid[1][1] - mid[2][1])
+            // planet >= 100 px at 528 and >= 128 px from 560; star system keeps >= 87 px so its header keeps a clear gap before "distance"
+            var planetMin = root.width >= 560 ? 128 : 100
+            var planetN = Math.max(Math.min(planetMin, restN - 40), Math.min(Math.round(restN * 0.55), restN - 87))
+            px = [["planet", planetN], ["star system", restN - planetN], ["distance", dist]].concat(mid)
         } else {
             var fixed = dist + mid[0][1] + mid[1][1] + mid[2][1] + last[1]
             var rest = Math.max(60, lw - fixed)
@@ -561,7 +640,7 @@ Item {
         id: colHead
         opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: searchBar.bottom; anchors.topMargin: 6
-        anchors.leftMargin: 12; anchors.rightMargin: 12
+        anchors.leftMargin: root.sideMargin; anchors.rightMargin: root.sideMargin
         height: 22
         Row {
             anchors.fill: parent
@@ -613,7 +692,7 @@ Item {
     ListView {
         id: list
         opacity: root.holoContentOpacity
-        anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: 12; anchors.rightMargin: 12
+        anchors.left: parent.left; anchors.right: parent.right; anchors.leftMargin: root.sideMargin; anchors.rightMargin: root.sideMargin
         anchors.top: colHead.bottom
         readonly property real availH: Math.max(0, footerCol.y - 4 - (colHead.y + colHead.height))
         height: Math.floor(availH / rowH) * rowH   // whole rows only, never a sliced row at the bottom
@@ -633,11 +712,11 @@ Item {
             readonly property var cells: {
                 var p = row.p
                 if (!p) return ["", "", "", "", "", "", ""]
-                var zone = F.tableZone(p), surf = F.tableSurface(p), temp = F.tableTemp(p)
-                if (!root.wide) return [p.pl_name, p.hostname, F.fmtLy(p.distLy), zone, surf, temp, ""]
-                if (root.page === 1) return [p.pl_name, p.hostname, F.fmtLy(p.distLy), zone, surf, temp, F.fmtPubdate(p.disc_pubdate)]
-                if (root.page === 2) return [p.pl_name, p.hostname, F.fmtLy(p.distLy), p.goldilocks || "?", zone, surf, temp]
-                return [p.pl_name, p.hostname, F.fmtLy(p.distLy), zone, surf, temp, F.tableSize(p)]
+                var head = [p.pl_name, p.hostname, F.fmtLy(p.distLy), F.colSize(p), F.colYear(p)]
+                var sixth = root.page === 2 ? F.colSunlight(p) : F.colMass(p)
+                if (!root.wide) return head.concat([sixth, ""])
+                var seventh = root.page === 1 ? F.fmtPubdate(p.disc_pubdate) : F.tableTemp(p)
+                return head.concat([sixth, seventh])
             }
             Row {
                 id: cellRow
@@ -678,7 +757,7 @@ Item {
         id: footerCol
         opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-        anchors.leftMargin: 12; anchors.rightMargin: 12; anchors.bottomMargin: 12
+        anchors.leftMargin: root.sideMargin; anchors.rightMargin: root.sideMargin; anchors.bottomMargin: 12
         spacing: 3
         Text {
             textFormat: Text.PlainText
@@ -688,7 +767,8 @@ Item {
             text: {
                 var p = root.selectedPlanet
                 if (!p) return ""
-                return "mass " + F.fmtMass(p.pl_bmasse, p.pl_bmassprov) + " \u00b7 period " + F.fmtPeriod(p.pl_orbper)
+                return "mass " + F.massLong(p) + " (" + F.massProvenanceText(p) + ")" + " \u00b7 year length " + F.colYear(p)
+                     + " \u00b7 size " + F.sizeLong(p) + " \u00b7 star " + F.starTypeDetail(p)
                      + " \u00b7 temp " + F.fmtTempDetail(p.pl_eqt) + " \u00b7 " + F.fmtText(p.discoverymethod)
                      + " \u00b7 " + F.fmtText(p.disc_telescope) + " \u00b7 " + F.fmtText(p.disc_facility) + " \u00b7 " + F.fmtText(p.disc_year)
             }
@@ -715,7 +795,8 @@ Item {
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 text: (root.searchActive ? ["\u2191\u2193 select", "enter details", "esc clear search"]
-                                         : ["\u2191\u2193/jk select", "enter info", "/ search", "1-3 page", "g holo", "r refresh"]).join(" \u00b7 ")
+                                         : (root.wide ? ["\u2191\u2193/jk select", "enter info", "/ search", "1-3 page", "s sort", "g holo", "r refresh"]
+                                                      : ["\u2191\u2193/jk", "enter info", "/ search", "1-3 page", "s sort", "g holo", "r refresh"])).join(" \u00b7 ")
                 color: root.ink; opacity: root.lightBackground ? 0.75 : 0.62; font.family: root.fontFamily; font.pixelSize: 10
             }
         }

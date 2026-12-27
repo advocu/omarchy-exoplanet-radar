@@ -16,10 +16,22 @@ A bar widget for Omarchy that tracks confirmed exoplanets from the official NASA
   2. **Goldilocks** — planets with a `YES` or `MAYBE` Goldilocks badge, closest first.
   3. **Closest** — nearest exoplanets to Earth in light-years (ly).
 
-  On wide panels every page shows seven columns, including plain-English `water zone`, `surface` and `temp` (°C) columns. On narrow panels (under 660 px wide) the page-specific last column (`published`, `goldilocks` or `size`) is hidden, leaving six columns:
-  - **Latest:** `planet` · `star system` · `distance` · `water zone` · `surface` · `temp` · `published`
-  - **Goldilocks:** `planet` · `star system` · `distance` · `goldilocks` · `water zone` · `surface` · `temp`
-  - **Closest:** `planet` · `star system` · `distance` · `water zone` · `surface` · `temp` · `size`
+  Each page shows columns that differ from planet to planet. On wide panels (660 px or wider) every page shows seven columns. On narrow panels (under 660 px wide) the last column is hidden, leaving six:
+  - **Latest:** `planet` · `star system` · `distance` · `size` · `year` · `mass` · `published` (narrow drops `published`)
+  - **Goldilocks:** `planet` · `star system` · `distance` · `size` · `year` · `sunlight` · `temp` (narrow drops `temp`)
+  - **Closest:** `planet` · `star system` · `distance` · `size` · `year` · `mass` · `temp` (narrow drops `temp`)
+
+  What the new columns mean:
+  - **size** — how wide the planet is compared with Earth.
+  - **year** — how long one orbit takes (the planet's year length), shown in hours (`h`), days (`d`) or years (`yr`).
+  - **mass** — how heavy the planet is. A mark in front tells you how sure that mass is: `≥` means a minimum mass (`Msini`, the lightest the planet can be), `~` means the mass was estimated from the planet's size (`M-R`), and no mark means the mass was measured directly.
+  - **sunlight** — how much starlight the planet receives compared with Earth.
+  - **temp** — the planet's temperature in °C.
+  - **published** — the month the discovery was published.
+
+  The table keeps units short so the columns fit: `× E` means "times Earth" (for size, mass or sunlight), and `× J` means "times Jupiter" (used for the mass of gas giants at or above 317.8 times Earth's mass). Press `Enter` on a planet to see the full units and whether its mass was measured, a minimum, or estimated from size.
+
+  **Sort:** press `s` to reorder the current page. Each press moves to the next sort: `default` → `distance ↑` → `size ↓` → `year ↑` → `mass ↓` (or `sunlight ↓` on Goldilocks) → `temp ↓` → back to `default`. Planets with a missing value always go last. The active sort is shown at the right end of the tab row, for example `sort: year ↑`. Switching tabs with `1` / `2` / `3`, or closing and reopening the panel, returns to the default order. While `/` search is open, `s` types the letter into the search box instead of sorting.
 
 - **Search:** press `/` to open a search bar above the table, then type part of a planet or star system name (for example `TRAPPIST`). The current page is filtered as you type and shows how many matches there are. While searching, letters and digits go into the search box instead of triggering shortcuts; `↑` / `↓` still move through the matches and `Enter` opens details.
 - **What's new:** after a daily refresh that finds newly listed planets, a one-line strip above the tabs shows them, for example `2 new today: Planet A, Planet B`. It stays hidden when nothing new arrived.
@@ -68,6 +80,7 @@ Badges:
 | `Enter` | Expand / collapse planet details |
 | `g` / `G`, or click the `HOLO` pill | Turn hologram mode off or on |
 | `r` | Force refresh now |
+| `s` | Cycle the sort order of the current page (types `s` while search is open) |
 | `/` | Start search (type to filter the current page) |
 | `Backspace` | While searching: delete the last search character |
 | `Esc` | Clear search first, then close details, then close panel |
