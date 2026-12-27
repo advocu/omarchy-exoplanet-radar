@@ -9,15 +9,21 @@ A bar widget for Omarchy that tracks confirmed exoplanets from the official NASA
 - **Bar icon:** A single monochrome icon, a solid host world with a tilted orbit and a small orbiting planet, drawn in your theme's bar colour. It fills the full bar height and is centred in the bar. It shows no count and no dot; the confirmed planet count is in the panel header.
 - **Hologram mode (on by default):** The panel opens in the Asteroid Radar-style hologram look: cyan text and glow (`#3fd8ff` on dark themes, a darker cyan on light themes), faint scanlines, an occasional shine sweep or flicker, and a glowing orbit map. The `HOLO` pill in the top-right corner shows whether it is on. Click the `HOLO` pill or press `g` (`G`) to switch it off or on; your choice is remembered. Set `hologram` to `false` in settings to start without it.
 - **Orbit map:** A moving vector diagram of the selected planet's host star, its water (Goldilocks) zone band, and its orbit drawn from real archive values. Every planet uses the same unified radar style. When a straight (linear) scale would squash the orbit or the water zone, the map switches to a `log scale`, shown as a small caption. If the archive lacks the star data needed to work out the water zone, the map shows a dashed `water zone data unavailable` note instead of a band. Orbit motion is **stylized** (every planet takes the same 48 seconds for one full loop, whatever its real orbital period, so you can see it move smoothly) and pauses automatically after 20 seconds of idle time or when you close the panel.
-- **Scorecard:** Under the map, a plain-English scorecard sums up the selected planet in three rows: `Water zone` (is it in the zone where liquid water could exist, with a `HOT | ZONE | COLD` bar showing where it sits), `Surface` (likely rocky, in between, or gas/ice) and `Temp` (temperature in °C first, with Kelvin in brackets).
+- **Spacious layout:** The panel opens at **760 × 900** (Omarchy shrinks it to fit smaller screens). On wide panels the orbit map sits on the left and the scorecard beside it on the right, which leaves room for **17–18 planet rows** in the table without scrolling. On narrow panels (under 660 px wide) the map and scorecard stack as before.
+- **Scorecard:** Next to the map, a plain-English scorecard sums up the selected planet in three rows: `Water zone` (is it in the zone where liquid water could exist, with a `HOT | ZONE | COLD` bar showing where it sits), `Surface` (likely rocky, in between, or gas/ice) and `Temp` (temperature in °C first, with Kelvin in brackets).
 - **Three pages** (always opens on page 1):
   1. **Latest** — newest discovery publications first, with a `NEW` tag for planets added after the bundled snapshot.
   2. **Goldilocks** — planets with a `YES` or `MAYBE` Goldilocks badge, closest first.
   3. **Closest** — nearest exoplanets to Earth in light-years (ly).
 
+  On wide panels every page shows seven columns, including plain-English `water zone`, `surface` and `temp` (°C) columns. On narrow panels (under 660 px wide) the page-specific last column (`published`, `goldilocks` or `size`) is hidden, leaving six columns:
+  - **Latest:** `planet` · `star system` · `distance` · `water zone` · `surface` · `temp` · `published`
+  - **Goldilocks:** `planet` · `star system` · `distance` · `goldilocks` · `water zone` · `surface` · `temp`
+  - **Closest:** `planet` · `star system` · `distance` · `water zone` · `surface` · `temp` · `size`
+
 - **Search:** press `/` to open a search bar above the table, then type part of a planet or star system name (for example `TRAPPIST`). The current page is filtered as you type and shows how many matches there are. While searching, letters and digits go into the search box instead of triggering shortcuts; `↑` / `↓` still move through the matches and `Enter` opens details.
 - **What's new:** after a daily refresh that finds newly listed planets, a one-line strip above the tabs shows them, for example `2 new today: Planet A, Planet B`. It stays hidden when nothing new arrived.
-- **Observatory names:** the table shows short observatory names (for example `La Silla Obs.`, `ESA Gaia`) so they fit the column. Press `Enter` on a planet to see the full official discovery facility name.
+- **Observatory names:** the table no longer has a `facility` column. Press `Enter` on a planet to see the full official discovery facility name in the details.
 - **Footer position:** the footer shows where you are in the list, for example `1 / 45` or `1 / 6,429`.
 
 All distances are shown in **light-years (ly)** only. Missing archive fields are shown as `—`, never `0`. Disputed planets (`pl_controv_flag == 1`) are hidden; exact archive and excluded counts are recorded in `DATA-CREDITS.md`.

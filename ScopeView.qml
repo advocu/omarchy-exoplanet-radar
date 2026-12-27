@@ -30,6 +30,7 @@ Item {
     property int selectedRow: 0        // row index within the current page
     property bool detailOpen: false
     property alias orbitMap: map       // harness access to the map state
+    property alias list: list          // harness access to the table (visibleRows, rowH)
     readonly property bool lightBackground: 0.2126 * background.r + 0.7152 * background.g + 0.0722 * background.b > 0.5
     // holo: hologram cyan #3fd8ff on dark backgrounds (Solar Scope / Asteroid Radar holoGlow);
     // on light backgrounds a darker cyan so text stays readable
@@ -187,11 +188,11 @@ Item {
         anchors.margins: 12
         spacing: 1
         Item {
-            width: parent.width; height: 20
+            width: parent.width; height: 24
             Text {
                 textFormat: Text.PlainText
                 id: title
-                text: "EXOPLANET RADAR"; color: root.ink; font.family: root.fontFamily; font.pixelSize: 14; font.bold: true
+                text: "EXOPLANET RADAR"; color: root.ink; font.family: root.fontFamily; font.pixelSize: 16; font.bold: true
                 anchors.verticalCenter: parent.verticalCenter
             }
             Rectangle {  // HOLO pill button (Asteroid Radar look): always visible; dim outline when off, glowing when on
@@ -220,7 +221,7 @@ Item {
                     text: "HOLO"
                     color: root.holo ? (root.lightBackground ? root.holoInk : root.holoAccent) : root.fg
                     opacity: root.holo ? 1 : 0.6
-                    font.family: root.fontFamily; font.pixelSize: 9; font.bold: true
+                    font.family: root.fontFamily; font.pixelSize: 10; font.bold: true
                 }
             }
             Text {
@@ -228,165 +229,216 @@ Item {
                 anchors.right: holoPill.left; anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
                 text: F.fmtInt(root.planets.length) + " confirmed"
-                color: root.ink; opacity: 0.55; font.family: root.fontFamily; font.pixelSize: 11
+                color: root.ink; opacity: 0.55; font.family: root.fontFamily; font.pixelSize: 12
             }
         }
         Text {
             textFormat: Text.PlainText
             width: parent.width; elide: Text.ElideRight
             text: root.statusText !== "" ? root.statusText : root.fallbackStatus
-            color: root.ink; opacity: 0.6; font.family: root.fontFamily; font.pixelSize: 11
+            color: root.ink; opacity: root.lightBackground ? 0.8 : 0.7; font.family: root.fontFamily; font.pixelSize: 12
         }
     }
 
     // ------------------------------------------------------------ orbit map
-    OrbitMap {
-        id: map
-        opacity: root.holoContentOpacity
+    // ------------------------------------------------------------ hero band: orbit map + selected-planet scorecard
+    // wide (>= 660 px, default 760): map on the left (~275x240), scorecard on the right, one ~245 px band.
+    // narrow (< 660 px): stacked, map above the scorecard.
+    readonly property bool wide: root.width >= 660
+    Item {
+        id: hero
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: header.bottom; anchors.topMargin: 4
-        height: Math.round(Math.min(root.width * 0.62, root.height * 0.36))
-        planet: root.selectedPlanet
-        siblings: root.selectedSiblings
-        opened: root.opened
-        fg: root.fg; accent: root.accent; background: root.background; holo: root.holo; fontFamily: root.fontFamily
-    }
-    MouseArea { anchors.fill: map; onPressed: function (m) { root.wake(); m.accepted = false } }
-
-    // ------------------------------------------------------------ scorecard strip (sized by its content)
-    Column {
-        id: strip
-        opacity: root.holoContentOpacity
-        anchors.left: parent.left; anchors.right: parent.right; anchors.top: map.bottom; anchors.margins: 12
-        spacing: 3
-        readonly property var checks: F.scorecard(root.selectedPlanet)
-        Item {
-            id: stripHead
-            width: parent.width
-            height: 19
-            readonly property int gap: 8
-            readonly property bool showNew: root.showNewBadges && !!root.selectedPlanet && !!root.selectedPlanet.new
-            Text {
-                id: headName
-                textFormat: Text.PlainText
-                anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
-                text: root.selectedPlanet ? root.selectedPlanet.pl_name : F.NULL
-                width: Math.min(implicitWidth, Math.max(40, stripHead.width - headBadge.width - stripHead.gap
-                       - (stripHead.showNew ? headNew.width + stripHead.gap : 0) - 80))
-                elide: Text.ElideRight
-                color: root.ink; font.family: root.fontFamily; font.pixelSize: 13; font.bold: true
-            }
-            Rectangle {  // verdict pill: Goldilocks: YES / MAYBE / NO / ?
-                id: headBadge
-                readonly property string verdict: root.selectedPlanet ? String(root.selectedPlanet.goldilocks || "?") : "?"
-                visible: !!root.selectedPlanet
-                anchors.left: headName.right; anchors.leftMargin: stripHead.gap
-                anchors.verticalCenter: parent.verticalCenter
-                width: headBadgeText.implicitWidth + 12; height: headBadgeText.implicitHeight + 3
-                radius: height / 2
-                color: verdict === "YES" ? root.alphaInk(0.16) : "transparent"
-                border.width: 1
-                border.color: root.alphaInk(verdict === "YES" || verdict === "MAYBE" ? 0.8 : 0.4)
-                Text {
-                    id: headBadgeText
-                    anchors.centerIn: parent
-                    textFormat: Text.PlainText
-                    text: F.verdictText(root.selectedPlanet)
-                    color: root.ink; opacity: headBadge.verdict === "YES" ? 1 : 0.85
-                    font.family: root.fontFamily; font.pixelSize: 10; font.bold: true
-                }
-            }
-            Text {
-                id: headNew
-                visible: stripHead.showNew
-                anchors.left: headBadge.right; anchors.leftMargin: stripHead.gap
-                anchors.verticalCenter: parent.verticalCenter
-                textFormat: Text.PlainText
-                text: "NEW"; color: root.ink; font.family: root.fontFamily; font.pixelSize: 9
-            }
-            Text {
-                textFormat: Text.PlainText
-                anchors.left: stripHead.showNew ? headNew.right : headBadge.right; anchors.leftMargin: stripHead.gap
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                horizontalAlignment: Text.AlignRight
-                text: root.selectedPlanet ? root.selectedPlanet.hostname + " \u00b7 " + F.fmtLy(root.selectedPlanet.distLy) : ""
-                elide: Text.ElideRight
-                color: root.ink; opacity: 0.65; font.family: root.fontFamily; font.pixelSize: 12
-            }
+        anchors.leftMargin: 12; anchors.rightMargin: 12
+        height: root.wide ? 245 : map.height + 6 + strip.implicitHeight
+        OrbitMap {
+            id: map
+            opacity: root.holoContentOpacity
+        anchors.left: parent.left
+        y: root.wide ? Math.round((parent.height - height) / 2) : 0
+        width: root.wide ? 275 : parent.width
+        height: root.wide ? 240 : Math.round(Math.min(root.width * 0.62, root.height * 0.36))
+            planet: root.selectedPlanet
+            siblings: root.selectedSiblings
+            opened: root.opened
+            fg: root.fg; accent: root.accent; background: root.background; holo: root.holo; fontFamily: root.fontFamily
         }
-        Repeater {
-            model: strip.checks
-            delegate: Row {
-                id: checkRow
-                required property var modelData
-                width: strip.width
-                height: 19; spacing: 5
-                readonly property string kind: modelData.kind
-                Text { textFormat: Text.PlainText; width: 70; text: checkRow.modelData.label; color: root.ink; opacity: 0.6
-                       font.family: root.fontFamily; font.pixelSize: 11; anchors.verticalCenter: parent.verticalCenter }
-                Rectangle {
-                    id: pill
-                    width: 50; height: 16; radius: 3
+        MouseArea { anchors.fill: map; onPressed: function (m) { root.wake(); m.accepted = false } }
+
+        // ------------------------------------------------------------ scorecard strip (sized by its content)
+        Column {
+            id: strip
+            opacity: root.holoContentOpacity
+        x: root.wide ? map.width + 16 : 0
+        y: root.wide ? Math.max(0, Math.round((parent.height - implicitHeight) / 2)) : map.height + 6
+        width: root.wide ? parent.width - map.width - 16 : parent.width
+            spacing: 3
+            readonly property var checks: F.scorecard(root.selectedPlanet)
+            Item {
+                id: stripHead
+                width: parent.width
+                height: 24
+                readonly property int gap: 8
+                readonly property bool showNew: root.showNewBadges && !!root.selectedPlanet && !!root.selectedPlanet.new
+                Text {
+                    id: headName
+                    textFormat: Text.PlainText
+                    anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                    text: root.selectedPlanet ? root.selectedPlanet.pl_name : "no matches"
+                    width: Math.min(implicitWidth, Math.max(40, stripHead.width - headBadge.width - stripHead.gap
+                           - (stripHead.showNew ? headNew.width + stripHead.gap : 0) - 80))
+                    elide: Text.ElideRight
+                    color: root.ink; font.family: root.fontFamily; font.pixelSize: 15; font.bold: true
+                }
+                Rectangle {  // verdict pill: Goldilocks: YES / MAYBE / NO / ?
+                    id: headBadge
+                    readonly property string verdict: root.selectedPlanet ? String(root.selectedPlanet.goldilocks || "?") : "?"
+                    visible: !!root.selectedPlanet
+                    anchors.left: headName.right; anchors.leftMargin: stripHead.gap
                     anchors.verticalCenter: parent.verticalCenter
-                    color: checkRow.kind === "yes" ? root.alphaInk(0.18) : checkRow.kind === "part" ? root.alphaInk(0.09) : "transparent"
+                    width: headBadgeText.implicitWidth + 12; height: headBadgeText.implicitHeight + 3
+                    radius: height / 2
+                    color: verdict === "YES" ? root.alphaInk(0.16) : "transparent"
                     border.width: 1
-                    border.color: root.alphaInk(checkRow.kind === "yes" ? 0.85 : checkRow.kind === "part" ? 0.6 : checkRow.kind === "no" ? 0.35 : 0.25)
+                    border.color: root.alphaInk(verdict === "YES" || verdict === "MAYBE" ? 0.8 : 0.4)
                     Text {
+                        id: headBadgeText
                         anchors.centerIn: parent
                         textFormat: Text.PlainText
-                        text: checkRow.modelData.pill
-                        color: root.ink; opacity: checkRow.kind === "no" ? 0.75 : 0.95
-                        font.family: root.fontFamily; font.pixelSize: 9; font.bold: true
-                    }
-                }
-                Item {  // 3-segment position bar HOT | ZONE | COLD (water zone row only; spacer keeps columns aligned)
-                    width: 48; height: 19
-                    readonly property bool isZone: checkRow.modelData.label === "Water zone"
-                    Row {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: parent.isZone
-                        spacing: 1
-                        Repeater {
-                            model: ["HOT", "ZONE", "COLD"]
-                            delegate: Rectangle {
-                                required property int index
-                                width: 15; height: index === 1 ? 7 : 5; radius: 1
-                                anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-                                color: root.alphaInk(index === 1 ? 0.32 : 0.12)
-                            }
-                        }
-                    }
-                    Rectangle {
-                        visible: parent.isZone && checkRow.modelData.pos >= 0
-                        width: 5; height: 5; radius: 2.5
-                        color: root.ink
-                        y: (parent.height - height) / 2
-                        x: Math.max(0, Math.min(parent.width - width, checkRow.modelData.pos * 47 - 2.5))
+                        text: F.verdictText(root.selectedPlanet)
+                        color: root.ink; opacity: headBadge.verdict === "YES" ? 1 : 0.85
+                        font.family: root.fontFamily; font.pixelSize: 12; font.bold: true
                     }
                 }
                 Text {
-                    textFormat: Text.PlainText
-                    text: checkRow.modelData.text
-                    color: root.ink; opacity: 0.9; font.family: root.fontFamily; font.pixelSize: 10
+                    id: headNew
+                    visible: stripHead.showNew
+                    anchors.left: headBadge.right; anchors.leftMargin: stripHead.gap
                     anchors.verticalCenter: parent.verticalCenter
-                    elide: Text.ElideRight
-                    width: Math.min(implicitWidth, Math.max(0, checkRow.width - x - metricText.implicitWidth - 8))
+                    textFormat: Text.PlainText
+                    text: "NEW"; color: root.ink; font.family: root.fontFamily; font.pixelSize: 9
                 }
                 Text {
-                    id: metricText
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: checkRow.width - width
                     textFormat: Text.PlainText
-                    text: (checkRow.modelData.est !== "" ? checkRow.modelData.est + " " : "") + checkRow.modelData.metric
-                    color: root.ink; opacity: 0.55; font.family: root.fontFamily; font.pixelSize: 10
+                    anchors.left: stripHead.showNew ? headNew.right : headBadge.right; anchors.leftMargin: stripHead.gap
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    horizontalAlignment: Text.AlignRight
+                    text: root.selectedPlanet ? root.selectedPlanet.hostname + " \u00b7 " + F.fmtLy(root.selectedPlanet.distLy) : ""
+                    elide: Text.ElideMiddle   // long host names keep their tail and the distance
+                    color: root.ink; opacity: 0.65; font.family: root.fontFamily; font.pixelSize: 13
                 }
             }
-        }
-        Text {
-            width: parent.width
-            textFormat: Text.PlainText
-            text: F.CAVEAT; wrapMode: Text.WordWrap
-            color: root.ink; opacity: 0.45; font.family: root.fontFamily; font.pixelSize: 10
+            Repeater {
+                model: strip.checks
+                delegate: Item {
+                    id: checkRow
+                    required property var modelData
+                    width: strip.width
+                    readonly property string kind: modelData.kind
+                    readonly property bool kelvinInline: modelData.label === "Temp" && modelData.metric !== ""
+                    readonly property string metricStr: kelvinInline ? (modelData.est !== "" ? modelData.est : "")
+                                                        : (modelData.est !== "" ? modelData.est + " " : "") + modelData.metric
+                    // Temp: "1,471 °C (1,744 K) · scorching" instead of Kelvin alone on the right
+                    readonly property string takeaway: {
+                        var t = modelData.text
+                        if (!kelvinInline) return t
+                        var i = t.indexOf(" \u00b7 ")
+                        return i < 0 ? t + " " + modelData.metric : t.slice(0, i) + " " + modelData.metric + t.slice(i)
+                    }
+                    readonly property bool barBelow: root.wide
+                    readonly property real barW: 54 + 2 * (barHotLabel.implicitWidth + 3)
+                    readonly property real textX: barBelow ? 78 + 6 + 62 + 8 : 78 + 6 + 62 + 6 + barW + 8
+                    // one line when the takeaway and its metric both fit; otherwise the metric drops to a second line
+                    readonly property bool oneLine: !barBelow && textX + takeawayText.implicitWidth + (metricStr !== "" ? metricText.implicitWidth + 12 : 0) <= width
+                    height: oneLine ? 26 : 42
+                    Text { textFormat: Text.PlainText; width: 78; text: checkRow.modelData.label; color: root.ink; opacity: 0.6
+                           font.family: root.fontFamily; font.pixelSize: 13
+                           y: (checkRow.oneLine ? checkRow.height : 26) / 2 - height / 2 }
+                    Rectangle {
+                        id: pill
+                        x: 84
+                        width: 62; height: 19; radius: 3
+                        y: (checkRow.oneLine ? checkRow.height : 26) / 2 - height / 2
+                        color: checkRow.kind === "yes" ? root.alphaInk(0.18) : checkRow.kind === "part" ? root.alphaInk(0.09) : "transparent"
+                        border.width: 1
+                        border.color: root.alphaInk(checkRow.kind === "yes" ? 0.85 : checkRow.kind === "part" ? 0.6 : checkRow.kind === "no" ? 0.35 : 0.25)
+                        Text {
+                            anchors.centerIn: parent
+                            textFormat: Text.PlainText
+                            text: checkRow.modelData.pill
+                            color: root.ink; opacity: checkRow.kind === "no" ? 0.75 : 0.95
+                            font.family: root.fontFamily; font.pixelSize: 11; font.bold: true
+                        }
+                    }
+                    Item {  // 3-segment position bar HOT | ZONE | COLD (water zone row only; spacer keeps columns aligned)
+                        x: checkRow.barBelow ? 84 : 152
+                        y: checkRow.barBelow ? 24 : 0
+                        width: 54 + 2 * (barHotLabel.implicitWidth + 3); height: checkRow.barBelow ? 16 : 26
+                        readonly property bool isZone: checkRow.modelData.label === "Water zone"
+                        Text {  // tiny end labels so a beginner can tell which end is hot
+                            id: barHotLabel
+                            visible: parent.isZone
+                            anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
+                            textFormat: Text.PlainText; text: "hot"
+                            color: root.ink; opacity: 0.6; font.family: root.fontFamily; font.pixelSize: 9
+                        }
+                        Text {
+                            id: barColdLabel
+                            visible: parent.isZone
+                            anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
+                            textFormat: Text.PlainText; text: "cold"
+                            color: root.ink; opacity: 0.6; font.family: root.fontFamily; font.pixelSize: 9
+                        }
+                        Row {
+                            id: barSegs
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.verticalCenter: parent.verticalCenter
+                            visible: parent.isZone
+                            spacing: 2
+                            Repeater {
+                                model: ["HOT", "ZONE", "COLD"]
+                                delegate: Rectangle {
+                                    required property int index
+                                    width: 16; height: index === 1 ? 8 : 6; radius: 1
+                                    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
+                                    color: root.alphaInk(index === 1 ? 0.32 : 0.12)
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: parent.isZone && checkRow.modelData.pos >= 0
+                            width: 6; height: 6; radius: 3
+                            color: root.ink
+                            y: (parent.height - height) / 2
+                            x: barSegs.x + Math.max(0, Math.min(52 - width, checkRow.modelData.pos * 52 - 3))
+                        }
+                    }
+                    Text {
+                        id: takeawayText
+                        textFormat: Text.PlainText
+                        text: checkRow.takeaway
+                        color: root.ink; opacity: 0.9; font.family: root.fontFamily; font.pixelSize: 13
+                        x: checkRow.textX
+                        y: (checkRow.oneLine ? checkRow.height : 26) / 2 - height / 2
+                        elide: Text.ElideRight
+                        width: Math.min(implicitWidth, Math.max(0, checkRow.width - x - (checkRow.oneLine && checkRow.metricStr !== "" ? metricText.implicitWidth + 12 : 0)))
+                    }
+                    Text {
+                        id: metricText
+                        x: checkRow.width - width
+                        y: checkRow.oneLine ? checkRow.height / 2 - height / 2 : 26 + (16 - height) / 2
+                        textFormat: Text.PlainText
+                        text: checkRow.metricStr
+                        color: root.ink; opacity: 0.55; font.family: root.fontFamily; font.pixelSize: 12
+                    }
+                }
+            }
+            Text {
+                width: parent.width
+                textFormat: Text.PlainText
+                text: F.CAVEAT; wrapMode: Text.WordWrap
+                color: root.ink; opacity: 0.45; font.family: root.fontFamily; font.pixelSize: 11
+            }
         }
     }
 
@@ -403,7 +455,7 @@ Item {
     Item {
         id: whatsNew
         opacity: root.holoContentOpacity
-        anchors.left: parent.left; anchors.right: parent.right; anchors.top: strip.bottom
+        anchors.left: parent.left; anchors.right: parent.right; anchors.top: hero.bottom
         anchors.leftMargin: 12; anchors.rightMargin: 12
         readonly property bool shown: root.whatsNewText !== ""
         height: shown ? 20 : 0
@@ -424,14 +476,14 @@ Item {
         opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: whatsNew.bottom; anchors.topMargin: 6
         anchors.leftMargin: 12; anchors.rightMargin: 12
-        height: 22; spacing: 6
+        height: 28; spacing: 8
         Repeater {
             model: 3
             delegate: Rectangle {
                 id: tab
                 required property int index
                 readonly property bool on: root.page === index + 1
-                width: tabText.implicitWidth + 16; height: 22; radius: 3
+                width: tabText.implicitWidth + 24; height: 28; radius: 3
                 color: tab.on ? root.alpha(0.12) : "transparent"
                 border.width: 1; border.color: root.alpha(on ? 0.6 : 0.18)
                 Text {
@@ -439,7 +491,7 @@ Item {
                     id: tabText
                     anchors.centerIn: parent
                     text: (tab.index + 1) + " " + root.pageNames[tab.index]
-                    color: root.ink; opacity: tab.on ? 1 : 0.55; font.family: root.fontFamily; font.pixelSize: 11
+                    color: root.ink; opacity: tab.on ? 1 : 0.55; font.family: root.fontFamily; font.pixelSize: 12
                 }
                 MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { root.setPage(tab.index + 1); root.forceActiveFocus() } }
             }
@@ -452,7 +504,7 @@ Item {
         opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: tabs.bottom
         anchors.leftMargin: 12; anchors.rightMargin: 12
-        height: root.searchActive ? 22 : 0
+        height: root.searchActive ? 26 : 0
         visible: root.searchActive
         Rectangle { anchors.fill: parent; anchors.topMargin: 2; radius: 3; color: "transparent"; border.width: 1; border.color: root.alpha(0.45) }
         Text {
@@ -462,7 +514,7 @@ Item {
             textFormat: Text.PlainText
             text: "/ " + root.searchQuery + "\u258f"
             elide: Text.ElideLeft
-            color: root.ink; font.family: root.fontFamily; font.pixelSize: 11
+            color: root.ink; font.family: root.fontFamily; font.pixelSize: 12
         }
         Text {
             anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter; anchors.verticalCenterOffset: 1
@@ -475,27 +527,42 @@ Item {
     }
 
     // ------------------------------------------------------------ column header
-    // Page 3 widths follow the list width: planet names like "Proxima Cen b" (about 86 px) and
-    // 16-char facilities (about 106 px) get fixed pixel room; spare room goes to the star column.
-    readonly property var page3Columns: {
+    // ------------------------------------------------------------ column header (v1.3.0: 7 columns on every page)
+    // Short columns get fixed pixel room sized for 13 px monospace (headers 12 px); the planet and
+    // star-system columns share the rest (54 / 46), so long catalogue names elide there, never the values.
+    readonly property var columns: {
         var lw = Math.max(1, list.width - 2)
-        var planet = Math.max(92, lw * 0.18), dist = Math.max(66, lw * 0.13), cls = Math.max(80, lw * 0.16)
-        var size = Math.max(59, lw * 0.12), fac = Math.max(112, lw * 0.22)
-        var star = Math.max(24, lw - planet - dist - cls - size - fac)   // star names may elide on narrow panels
-        var tot = planet + star + dist + cls + size + fac
-        return [["planet", planet / tot], ["star system", star / tot], ["distance", dist / tot], ["class", cls / tot], ["size", size / tot], ["facility", fac / tot]]
+        var dist = 84, zone = 90, surf = 76, temp = 82
+        var gold = 90, pub = 86, size = 98
+        if (!root.wide) {   // narrow fallback: 6 columns, value columns sized for 13 px text + 8 px gap
+            dist = 80, zone = 82, surf = 66, temp = 74
+        }
+        var mid, last
+        if (page === 1)      { mid = [["water zone", zone], ["surface", surf], ["temp", temp]]; last = ["published", pub] }
+        else if (page === 2) { mid = [["goldilocks", gold], ["water zone", zone], ["surface", surf]]; last = ["temp", temp] }
+        else                 { mid = [["water zone", zone], ["surface", surf], ["temp", temp]]; last = ["size", size] }
+        var px
+        if (!root.wide) {
+            // narrow: drop the page-specific 7th column (published / goldilocks / size); planet gets >= 100 px, star takes the rest
+            var restN = Math.max(60, lw - dist - zone - surf - temp)
+            var planetN = Math.max(Math.min(100, restN - 40), Math.round(restN * 0.55))
+            px = [["planet", planetN], ["star system", restN - planetN], ["distance", dist], ["water zone", zone], ["surface", surf], ["temp", temp]]
+        } else {
+            var fixed = dist + mid[0][1] + mid[1][1] + mid[2][1] + last[1]
+            var rest = Math.max(60, lw - fixed)
+            var planet = Math.round(rest * 0.54), star = rest - planet
+            px = [["planet", planet], ["star system", star], ["distance", dist]].concat(mid, [last])
+        }
+        var tot = 0
+        for (var i = 0; i < px.length; i++) tot += px[i][1]
+        return px.map(function (c) { return [c[0], c[1] / tot] })
     }
-    readonly property var columns: page === 1
-        ? [["planet", 0.18], ["star system", 0.16], ["distance", 0.15], ["badge", 0.09], ["facility", 0.27], ["published", 0.15]]
-        : page === 2
-        ? [["planet", 0.21], ["star system", 0.17], ["distance", 0.16], ["badge", 0.10], ["zone \u00b7 size \u00b7 temp", 0.36]]
-        : page3Columns
     Item {
         id: colHead
         opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.top: searchBar.bottom; anchors.topMargin: 6
         anchors.leftMargin: 12; anchors.rightMargin: 12
-        height: 16
+        height: 22
         Row {
             anchors.fill: parent
             Repeater {
@@ -504,38 +571,41 @@ Item {
                     required property var modelData
                     textFormat: Text.PlainText
                     width: colHead.width * modelData[1]
+                    height: colHead.height
+                    verticalAlignment: Text.AlignVCenter
                     text: modelData[0]; color: root.ink; opacity: 0.45
-                    font.family: root.fontFamily; font.pixelSize: 10
+                    font.family: root.fontFamily; font.pixelSize: 12
                     elide: Text.ElideRight
                 }
             }
         }
     }
 
-    // one list cell; ci is its column (0..5). Column 5 is hidden on page 2.
+    // one list cell; ci is its column (0..6)
     component Cell: Item {
         id: cell
         required property var r   // the list row this cell belongs to
         required property int ci
-        visible: cell.ci < 5 || root.page !== 2
-        width: visible ? (list.width - 2) * (root.columns[cell.ci] ? root.columns[cell.ci][1] : 0) : 0
+        visible: cell.ci < root.columns.length   // 7th cell hidden in the narrow 6-column layout
+        width: (list.width - 2) * (root.columns[cell.ci] ? root.columns[cell.ci][1] : 0)
         height: list.rowH
         Text {
             anchors.verticalCenter: parent.verticalCenter
-            width: parent.width - 4
+            width: parent.width - (root.wide ? 10 : 8)   // breathing room before the next column
             textFormat: Text.PlainText
             text: cell.r.cells[cell.ci] !== undefined ? cell.r.cells[cell.ci] : ""
             color: root.ink
-            opacity: cell.r.sel ? 1 : (cell.ci === 3 && root.page !== 3 && text === "YES") ? 0.95 : 0.75
-            font.family: root.fontFamily; font.pixelSize: 11
-            font.bold: cell.r.sel && cell.ci === 0
-            elide: Text.ElideRight
+            opacity: cell.r.sel ? 1 : (cell.ci >= 3 && text === "YES") ? 1 : 0.78
+            font.family: root.fontFamily; font.pixelSize: 13
+            font.bold: (cell.r.sel && cell.ci === 0) || (cell.ci >= 3 && text === "YES") ? true : false
+            // planet names elide in the middle so the trailing letter (b, c, d ...) stays visible
+            elide: cell.ci === 0 ? Text.ElideMiddle : Text.ElideRight
         }
         Text {  // NEW tag after the planet name on page 1
             visible: cell.ci === 0 && root.page === 1 && root.showNewBadges && !!cell.r.p && !!cell.r.p.new
             anchors.right: parent.right; anchors.rightMargin: 6; anchors.verticalCenter: parent.verticalCenter
             textFormat: Text.PlainText
-            text: "NEW"; color: root.ink; font.pixelSize: 8; font.family: root.fontFamily
+            text: "NEW"; color: root.ink; font.pixelSize: 9; font.family: root.fontFamily
         }
     }
 
@@ -550,7 +620,8 @@ Item {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         model: root.pageOrder
-        readonly property real rowH: 20
+        readonly property real rowH: 28
+        readonly property int visibleRows: Math.floor(height / rowH)   // harness: whole rows on screen
         delegate: Rectangle {
             id: row
             required property int modelData   // global planet index
@@ -561,21 +632,24 @@ Item {
             color: sel ? root.alpha(0.12) : "transparent"
             readonly property var cells: {
                 var p = row.p
-                if (!p) return ["", "", "", "", "", ""]
-                if (root.page === 1) return [p.pl_name, p.hostname, F.fmtLy(p.distLy), p.goldilocks, F.fmtFacility(p.disc_facility), F.fmtPubdate(p.disc_pubdate)]
-                if (root.page === 2) return [p.pl_name, p.hostname, F.fmtLy(p.distLy), p.goldilocks, F.checklistShort(p), ""]
-                return [p.pl_name, p.hostname, F.fmtLy(p.distLy), F.fmtClass(p.planetClass), F.fmtRadius(p.pl_rade), F.fmtFacility(p.disc_facility)]
+                if (!p) return ["", "", "", "", "", "", ""]
+                var zone = F.tableZone(p), surf = F.tableSurface(p), temp = F.tableTemp(p)
+                if (!root.wide) return [p.pl_name, p.hostname, F.fmtLy(p.distLy), zone, surf, temp, ""]
+                if (root.page === 1) return [p.pl_name, p.hostname, F.fmtLy(p.distLy), zone, surf, temp, F.fmtPubdate(p.disc_pubdate)]
+                if (root.page === 2) return [p.pl_name, p.hostname, F.fmtLy(p.distLy), p.goldilocks || "?", zone, surf, temp]
+                return [p.pl_name, p.hostname, F.fmtLy(p.distLy), zone, surf, temp, F.tableSize(p)]
             }
             Row {
                 id: cellRow
                 anchors.fill: parent; anchors.leftMargin: 2
-                // Six fixed cells instead of a Repeater: created once per row, no per-scroll object churn.
+                // Seven fixed cells instead of a Repeater: created once per row, no per-scroll object churn.
                 Cell { ci: 0; r: row }
                 Cell { ci: 1; r: row }
                 Cell { ci: 2; r: row }
                 Cell { ci: 3; r: row }
                 Cell { ci: 4; r: row }
                 Cell { ci: 5; r: row }
+                Cell { ci: 6; r: row }
             }
             Rectangle { visible: row.sel; width: 2; height: parent.height; color: root.ink; opacity: 0.9 }
             MouseArea {
@@ -588,7 +662,10 @@ Item {
         function follow() {
             if (count > 0) positionViewAtIndex(Math.max(0, Math.min(count - 1, root.selectedRow)), ListView.Contain)
         }
-        Connections { target: root; function onSelectedRowChanged() { list.follow() } function onPageChanged() { list.positionViewAtBeginning() } }
+        // details, the search bar and the "What's new" strip all shrink the list: keep the selected row in view
+        onHeightChanged: follow()
+        Connections { target: root; function onSelectedRowChanged() { list.follow() } function onPageChanged() { list.positionViewAtBeginning() }
+            function onDetailOpenChanged() { list.follow() } }
     }
 
     // ------------------------------------------------------------ footer: details / counts / hints
@@ -622,7 +699,7 @@ Item {
             visible: root.page === 3
             text: F.fmtInt(root.pageOrder.length) + " with a known distance \u00b7 " + F.fmtInt(root.nullDistanceCount)
                   + " without a distance are not listed"
-            color: root.ink; opacity: 0.55; font.family: root.fontFamily; font.pixelSize: 10
+            color: root.ink; opacity: root.lightBackground ? 0.75 : 0.65; font.family: root.fontFamily; font.pixelSize: 10
         }
         Item {
             width: parent.width; height: 14
@@ -631,7 +708,7 @@ Item {
                 anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: root.rowPosition
-                color: root.ink; opacity: 0.6; font.family: root.fontFamily; font.pixelSize: 10
+                color: root.ink; opacity: root.lightBackground ? 0.8 : 0.7; font.family: root.fontFamily; font.pixelSize: 10
             }
             Text {
                 anchors.left: parent.left; anchors.right: rowPos.left; anchors.rightMargin: 8; anchors.verticalCenter: parent.verticalCenter
@@ -639,7 +716,7 @@ Item {
                 elide: Text.ElideRight
                 text: (root.searchActive ? ["\u2191\u2193 select", "enter details", "esc clear search"]
                                          : ["\u2191\u2193/jk select", "enter info", "/ search", "1-3 page", "g holo", "r refresh"]).join(" \u00b7 ")
-                color: root.ink; opacity: 0.4; font.family: root.fontFamily; font.pixelSize: 10
+                color: root.ink; opacity: root.lightBackground ? 0.75 : 0.62; font.family: root.fontFamily; font.pixelSize: 10
             }
         }
     }

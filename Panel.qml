@@ -2,7 +2,6 @@
 // Structure mirrors Solar Scope 1.1.0 & Black Hole Scope (qs.Ui Panel root +
 // Local.BarWidget + KeyboardPanel + PanelKeyCatcher + FileView + Process + IpcHandler).
 // Colours come strictly from Omarchy theme tokens (bar.foreground -> Commons.Color.foreground).
-// UNTESTED against a live Omarchy shell (not available on the build box).
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
@@ -502,8 +501,8 @@ Panel {
         bar: root.bar
         open: root.opened
         focusTarget: body
-        contentWidth: panel.fittedContentWidth(Commons.Style.space(560))
-        contentHeight: panel.fittedContentHeight(Commons.Style.space(560), Commons.Style.space(760))
+        contentWidth: panel.fittedContentWidth(Commons.Style.space(760))
+        contentHeight: panel.fittedContentHeight(Commons.Style.space(900), Commons.Style.space(900))
 
         Item {
             id: panelContent

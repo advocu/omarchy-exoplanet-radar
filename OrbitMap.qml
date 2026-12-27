@@ -312,7 +312,9 @@ Item {
     Text {  // subtle water zone label at the top of the outer zone edge
         id: zoneTag
         textFormat: Text.PlainText
-        visible: root.planet !== null && root.model.hz !== null && root.pxPerAu > 0
+        // hidden in the narrow side-by-side pane: it would sit under the top labels there, and the
+        // bottom caption already names the water zone
+        visible: root.width >= 400 && root.planet !== null && root.model.hz !== null && root.pxPerAu > 0
         text: "water zone"
         color: root.ink; opacity: 0.5; font.family: root.fontFamily; font.pixelSize: 9
         x: root.cx - width / 2
@@ -403,7 +405,11 @@ Item {
         visible: root.planet !== null && root.logScale
         text: "log scale"
         color: root.ink; opacity: 0.45; font.family: root.fontFamily; font.pixelSize: 9
-        anchors.right: parent.right; anchors.top: parent.top; anchors.rightMargin: 6; anchors.topMargin: 22
+        // narrow side-by-side pane: sit under the host-star name on the left, clear of the planet AU readout on the right
+        anchors.left: parent.left; anchors.leftMargin: 6
+        anchors.right: parent.right; anchors.rightMargin: 6
+        anchors.top: parent.top; anchors.topMargin: 22
+        horizontalAlignment: root.width < 400 ? Text.AlignLeft : Text.AlignRight
     }
 
     // labels
@@ -429,7 +435,8 @@ Item {
     Text {
         textFormat: Text.PlainText
         anchors.left: parent.left; anchors.bottom: parent.bottom; anchors.margins: 6
-        visible: root.model.hz !== null
+        // hidden while "orbit unknown" sits bottom-right: on a narrow map the two captions ran into each other (AU Mic d)
+        visible: root.model.hz !== null && root.orbitLabel === ""
         text: root.model.hz ? "water zone \u00b7 brighter = conservative" : ""
         color: root.ink; opacity: 0.5; font.family: root.fontFamily; font.pixelSize: 10
     }

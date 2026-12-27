@@ -539,3 +539,16 @@ function scorecard(p) {
 }
 
 function verdictText(p) { return "Goldilocks: " + (p && p.goldilocks ? p.goldilocks : "?") }
+
+// ---------------------------------------------------------------- v1.3.0 table cells (same pills as the scorecard; values only from catalog fields)
+function tableZone(p) { return p ? scoreZone(p).pill : "?" }        // YES / MAYBE / HOT / COLD / NO / ?
+function tableSurface(p) { return p ? scoreSize(p).pill : "?" }     // ROCKY / MAYBE / GAS/ICE / ?
+function tableTemp(p) {                                             // "1,471 °C" / "-55 °C" / em dash
+    if (!p || isNull(p.pl_eqt)) return NULL
+    return _grouped(fixed(p.pl_eqt - 273, 0)) + " \u00b0C"
+}
+function tableSize(p) {                                             // "1.0× Earth" / "12.1× Earth" / em dash
+    if (!p || isNull(p.pl_rade)) return NULL
+    var r = p.pl_rade
+    return _grouped(fixed(r, 1)) + "\u00d7 Earth"   // one decimal: "1.0× Earth", "12.1× Earth"
+}
