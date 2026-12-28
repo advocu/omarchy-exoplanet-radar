@@ -31,7 +31,13 @@ A bar widget for Omarchy that tracks confirmed exoplanets from the official NASA
 
   The table keeps units short so the columns fit: `× E` means "times Earth" (for size, mass or sunlight), and `× J` means "times Jupiter" (used for the mass of gas giants at or above 317.8 times Earth's mass). Press `Enter` on a planet to see the full units and whether its mass was measured, a minimum, or estimated from size.
 
-  **Sort:** press `s` to reorder the current page. Each press moves to the next sort: `default` → `distance ↑` → `size ↓` → `year ↑` → `mass ↓` (or `sunlight ↓` on Goldilocks) → `temp ↓` → back to `default`. Planets with a missing value always go last. The active sort is shown at the right end of the tab row, for example `sort: year ↑`. Switching tabs with `1` / `2` / `3`, or closing and reopening the panel, returns to the default order. While `/` search is open, `s` types the letter into the search box instead of sorting.
+  **Sort:** press `s` to reorder the current page. `s` only cycles columns that are visible on that page and width:
+  - **Latest** (wide or narrow): `default` → `distance ↑` → `size ↓` → `year ↑` → `mass ↓` → back to `default`
+  - **Goldilocks**, wide: `default` → `distance ↑` → `size ↓` → `year ↑` → `sunlight ↓` → `temp ↓` → back to `default`
+  - **Closest**, wide: `default` → `distance ↑` → `size ↓` → `year ↑` → `mass ↓` → `temp ↓` → back to `default`
+  - **Narrow** (under 660 px): Goldilocks and Closest drop `temp`, so the cycle ends after `sunlight ↓` or `mass ↓`. If the panel becomes narrow while sorted by `temp`, the sort returns to `default`.
+
+  Planets with a missing value always go last. The active sort is shown at the right end of the tab row, for example `sort: year ↑`. Switching tabs with `1` / `2` / `3` or a tab click, or closing and reopening the panel, returns to the default order. While `/` search is open, `s` types the letter into the search box instead of sorting.
 
 - **Search:** press `/` to open a search bar above the table, then type part of a planet or star system name (for example `TRAPPIST`). The current page is filtered as you type and shows how many matches there are. While searching, letters and digits go into the search box instead of triggering shortcuts; `↑` / `↓` still move through the matches and `Enter` opens details.
 - **What's new:** after a daily refresh that finds newly listed planets, a one-line strip above the tabs shows them, for example `2 new today: Planet A, Planet B`. It stays hidden when nothing new arrived.
@@ -74,6 +80,9 @@ Badges:
 |---|---|
 | Left-click bar icon | Open / close panel |
 | Middle-click bar icon | Force refresh now |
+| Click a row | Select that planet |
+| Double-click a row | Open / close full details for that planet |
+| Click a tab | Switch between Latest, Goldilocks, Closest |
 | `1` / `2` / `3` | Switch between Latest, Goldilocks, Closest |
 | `↑` / `↓` or `j` / `k` | Select previous / next planet |
 | `PageUp` / `PageDown` / `Home` | Jump 10 rows / jump to top |
@@ -92,6 +101,34 @@ Badges:
 | `refreshHours` | `24` | Auto-refresh interval in hours (1–168) |
 | `showNewBadges` | `true` | Show `NEW` tags for recently added planets |
 | `hologram` | `true` | Start in hologram mode (on by default since v1.2.0) |
+
+## Screenshots
+
+The preview image is the Goldilocks page (page 2) in dark hologram mode, with `Proxima Cen b` selected.
+
+![Goldilocks page in dark hologram mode, Proxima Cen b selected](preview.png)
+
+More views:
+
+![Latest page in dark hologram mode](screenshots/02-latest-dark.png)
+
+*Latest (page 1), dark hologram mode.*
+
+![Closest page in dark hologram mode](screenshots/03-closest-dark.png)
+
+*Closest (page 3), dark hologram mode.*
+
+![Goldilocks page in light hologram mode, Proxima Cen b selected](screenshots/04-goldilocks-light.png)
+
+*Goldilocks (page 2), light hologram mode.*
+
+![Proxima Cen b details open on the Goldilocks page](screenshots/05-details-dark.png)
+
+*Full details for `Proxima Cen b`, opened with `Enter` or a double-click.*
+
+![Goldilocks page sorted by year length](screenshots/06-sorted-year-dark.png)
+
+*Goldilocks sorted by year length (`sort: year ↑`), using the `s` key.*
 
 ## Install (Omarchy)
 

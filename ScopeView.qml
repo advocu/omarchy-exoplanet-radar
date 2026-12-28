@@ -51,9 +51,16 @@ Item {
     property string searchQuery: ""
     // ---- v1.4.0 "s" sort cycle: default -> distance up -> size down -> year up -> mass/sunlight down -> temp down -> default
     property int sortStep: 0
-    readonly property var sortCycle: page === 2 ? ["default", "distance", "size", "year", "sunlight", "temp"]
-                                                : ["default", "distance", "size", "year", "mass", "temp"]
-    readonly property string sortKey: sortCycle[sortStep] || "default"
+    // v1.4.1: only columns visible on the active tab and width. Page 1 has no temp column; narrow (< 660 px)
+    // drops the 7th column, which is temp on Pages 2 and 3.
+    readonly property var sortCycle: {
+        var c = ["default", "distance", "size", "year", page === 2 ? "sunlight" : "mass"]
+        if (root.wide && page !== 1) c.push("temp")
+        return c
+    }
+    readonly property string sortKey: sortStep < sortCycle.length ? (sortCycle[sortStep] || "default") : "default"
+    // wide -> narrow while sorted by temp: that column is gone, so fall back to default instead of a hidden sort
+    onSortCycleChanged: if (sortStep >= sortCycle.length) sortStep = 0
     readonly property bool sortAsc: sortKey === "distance" || sortKey === "year"
     readonly property string sortLabel: sortKey === "default" ? "" : "sort: " + sortKey + (sortAsc ? " ↑" : " ↓")
     function sortValue(p, key) {
@@ -319,14 +326,23 @@ Item {
                 height: 24
                 readonly property int gap: 8
                 readonly property bool showNew: root.showNewBadges && !!root.selectedPlanet && !!root.selectedPlanet.new
+                // v1.4.1: keep ~200 px for the host name + distance (150 px left the host ~60 px, a stub like "OGL…25L"), so a long planet title elides instead of the host
+                readonly property real hostReserve: 200
+                TextMetrics {   // natural host width, so a short host never takes room from the planet title
+                    id: hostMetrics
+                    font.family: root.fontFamily; font.pixelSize: 13
+                    text: root.selectedPlanet && root.selectedPlanet.hostname ? String(root.selectedPlanet.hostname) : ""
+                }
+                // reserve what the host + distance actually need, capped at ~200 px
+                readonly property real hostWant: Math.min(hostReserve, hostMetrics.width + distMetrics.width + 4 + stripHead.gap)
                 Text {
                     id: headName
                     textFormat: Text.PlainText
                     anchors.left: parent.left; anchors.verticalCenter: parent.verticalCenter
                     text: root.selectedPlanet ? root.selectedPlanet.pl_name : "no matches"
                     width: Math.min(implicitWidth, Math.max(40, stripHead.width - headBadge.width - stripHead.gap
-                           - (stripHead.showNew ? headNew.width + stripHead.gap : 0) - 80))
-                    elide: Text.ElideRight
+                           - (stripHead.showNew ? headNew.width + stripHead.gap : 0) - stripHead.hostWant))
+                    elide: Text.ElideMiddle
                     color: root.ink; font.family: root.fontFamily; font.pixelSize: 15; font.bold: true
                 }
                 Rectangle {  // verdict pill: Goldilocks: YES / MAYBE / NO / ?
@@ -358,6 +374,15 @@ Item {
                     text: "NEW"; color: root.ink; font.family: root.fontFamily; font.pixelSize: 9
                 }
                 // host name and distance are separate items so a long host name can never eat distance digits
+                // room left for the host, measured without reading headHost.width (visible depending on its own
+                // width, while the distance text depends on visible, made a binding loop)
+                TextMetrics {
+                    id: distMetrics
+                    font.family: root.fontFamily; font.pixelSize: 13
+                    text: !root.selectedPlanet ? "" : ((F.isNull(root.selectedPlanet.distLy) ? "" : "\u00b7 ") + F.fmtLy(root.selectedPlanet.distLy))
+                }
+                readonly property real hostLeft: (stripHead.showNew ? headNew.x + headNew.width : headBadge.x + headBadge.width) + stripHead.gap
+                readonly property real hostRoom: stripHead.width - distMetrics.width - 4 - hostLeft
                 Text {
                     id: headDist
                     objectName: "headDist"
@@ -365,7 +390,8 @@ Item {
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
                     visible: !!root.selectedPlanet
-                    text: !root.selectedPlanet ? "" : (F.isNull(root.selectedPlanet.distLy) ? F.fmtLy(root.selectedPlanet.distLy) : "\u00b7 " + F.fmtLy(root.selectedPlanet.distLy))   // no stray separator when the distance is missing
+                    // separator only when a host name is shown before it, and only when the distance is known
+                    text: !root.selectedPlanet ? "" : ((headHost.visible && !F.isNull(root.selectedPlanet.distLy) ? "\u00b7 " : "") + F.fmtLy(root.selectedPlanet.distLy))
                     elide: Text.ElideNone   // the light-year distance is always shown in full
                     color: root.ink; opacity: 0.65; font.family: root.fontFamily; font.pixelSize: 13
                 }
@@ -377,7 +403,8 @@ Item {
                     anchors.right: headDist.left; anchors.rightMargin: 4
                     anchors.verticalCenter: parent.verticalCenter
                     horizontalAlignment: Text.AlignRight
-                    visible: !!root.selectedPlanet
+                    // hidden when under 48 px would be left for it: never a 3-4 character stub like "OG…5L"
+                    visible: !!root.selectedPlanet && !!root.selectedPlanet.hostname && stripHead.hostRoom >= 48
                     text: root.selectedPlanet && root.selectedPlanet.hostname ? String(root.selectedPlanet.hostname) : ""
                     elide: Text.ElideMiddle
                     color: root.ink; opacity: 0.65; font.family: root.fontFamily; font.pixelSize: 13
@@ -757,8 +784,8 @@ Item {
         id: footerCol
         opacity: root.holoContentOpacity
         anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
-        anchors.leftMargin: root.sideMargin; anchors.rightMargin: root.sideMargin; anchors.bottomMargin: 12
-        spacing: 3
+        anchors.leftMargin: root.sideMargin; anchors.rightMargin: root.sideMargin; anchors.bottomMargin: 4
+        spacing: 0   // v1.4.1: tighter footer so the symbol key does not cost a planet row at 760x900
         Text {
             textFormat: Text.PlainText
             visible: root.detailOpen && !!root.selectedPlanet
@@ -781,6 +808,15 @@ Item {
                   + " without a distance are not listed"
             color: root.ink; opacity: root.lightBackground ? 0.75 : 0.65; font.family: root.fontFamily; font.pixelSize: 10
         }
+        Text {  // v1.4.1 one-line symbol key, shown on every tab (the scorecard shows mass prefixes on Page 2 too)
+            id: symbolKey
+            objectName: "symbolKey"
+            width: parent.width
+            textFormat: Text.PlainText
+            text: "\u00d7 E Earth \u00b7 \u00d7 J Jupiter \u00b7 \u2265 min mass \u00b7 ~ est. mass"
+            elide: Text.ElideNone
+            color: root.ink; opacity: root.lightBackground ? 0.72 : 0.58; font.family: root.fontFamily; font.pixelSize: 10
+        }
         Item {
             width: parent.width; height: 14
             Text {
@@ -795,8 +831,9 @@ Item {
                 textFormat: Text.PlainText
                 elide: Text.ElideRight
                 text: (root.searchActive ? ["\u2191\u2193 select", "enter details", "esc clear search"]
-                                         : (root.wide ? ["\u2191\u2193/jk select", "enter info", "/ search", "1-3 page", "s sort", "g holo", "r refresh"]
-                                                      : ["\u2191\u2193/jk", "enter info", "/ search", "1-3 page", "s sort", "g holo", "r refresh"])).join(" \u00b7 ")
+                                         : (root.wide ? ["\u2191\u2193/jk select", "enter/2\u00d7click info", "/ search", "1-3 page", "s sort", "g holo", "r refresh"]
+                                                      // 528 px is too narrow for "enter/2×click info" (469 px vs 450 px free): drop "info" there
+                                                      : ["\u2191\u2193/jk", root.width >= 544 ? "enter/2\u00d7click info" : "enter/2\u00d7click", "/ search", "1-3 page", "s sort", "g holo", "r refresh"])).join(" \u00b7 ")
                 color: root.ink; opacity: root.lightBackground ? 0.75 : 0.62; font.family: root.fontFamily; font.pixelSize: 10
             }
         }
