@@ -132,7 +132,16 @@ More views:
 
 ## Install (Omarchy)
 
-Copy this plugin folder into your Omarchy plugins directory (for example `~/.config/omarchy/plugins/exoplanet-radar/`), then enable **Exoplanet Radar** in your Omarchy bar settings.
+Copy this plugin folder into your Omarchy plugins directory (`~/.config/omarchy/plugins/io.github.advocu.exoplanet-radar/`), then enable **Exoplanet Radar** in your Omarchy bar settings and run `omarchy-restart-shell` if needed.
+
+## Remove
+
+Disable **Exoplanet Radar** in your Omarchy bar settings, remove the plugin folder and cache, and restart the shell:
+
+```bash
+rm -rf ~/.config/omarchy/plugins/io.github.advocu.exoplanet-radar ~/.cache/omarchy/exoplanet-radar
+omarchy-restart-shell
+```
 
 ## Data credits & license
 
