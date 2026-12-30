@@ -240,12 +240,17 @@ def refresh_lock(lock_dir):
 
 
 def read_json(path, max_bytes=None):
-    """Load JSON, or None. With max_bytes, a larger file is not read at all."""
+    """Load JSON, or None. With max_bytes, read at most max_bytes+1 bytes from one handle
+    and reject if more than max_bytes were read (no separate size check before the read)."""
     try:
-        if max_bytes is not None and os.path.getsize(path) > max_bytes:
-            return None
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+        with open(path, "rb") as f:
+            if max_bytes is None:
+                data = f.read()
+            else:
+                data = f.read(max_bytes + 1)
+                if len(data) > max_bytes:
+                    return None
+        return json.loads(data.decode("utf-8"))
     except Exception:
         return None
 

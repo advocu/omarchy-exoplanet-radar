@@ -151,38 +151,65 @@ Panel {
 
     // v1.4.2 resource limits (marketplace review #19990). Constants live in Formatters.js with the same names and values as update_catalog.py.
 
-    // Size gate: FileView loads a whole file, so catalog/status/ui paths stay empty until
-    // a small python3 size check says each file is within its byte cap.
-    property bool catalogSizeOk: false
-    property bool statusSizeOk: false
-    property bool uiSizeOk: false
-    property bool _sizeCheckQueued: false
+    // v1.4.3 bounded reads (review #19990 round 2). No FileView reads catalog.json, status.json or ui.json.
+    // Each file is opened once by python3, which reads at most cap+1 bytes from that handle and prints
+    // "OK\n" followed by the content, or "REJECT\n" / "MISSING\n" with no content.
+    // Paths and caps are argv only; nothing is interpolated into the code string.
+    readonly property string boundedReadCode: "import sys\npath = sys.argv[1]\ncap = int(sys.argv[2])\ntry:\n    f = open(path, 'rb')\nexcept OSError:\n    sys.stdout.write('MISSING\\n')\n    sys.exit(0)\ntry:\n    data = f.read(cap + 1)\nfinally:\n    f.close()\nif len(data) > cap:\n    sys.stdout.write('REJECT\\n')\n    sys.exit(0)\ntry:\n    text = data.decode('utf-8')\nexcept UnicodeDecodeError:\n    sys.stdout.write('REJECT\\n')\n    sys.exit(0)\nsys.stdout.write('OK\\n')\nsys.stdout.write(text)\n"
+    readonly property string atomicWriteCode: "import os, sys, tempfile\npath = sys.argv[1]\ndata = sys.argv[2]\nd = os.path.dirname(path) or '.'\nos.makedirs(d, exist_ok=True)\nfd, tmp = tempfile.mkstemp(dir=d, prefix='.ui-')\ntry:\n    with os.fdopen(fd, 'w', encoding='utf-8') as f:\n        f.write(data)\n        f.flush()\n        os.fsync(f.fileno())\n    os.replace(tmp, path)\nexcept Exception:\n    try:\n        os.remove(tmp)\n    except OSError:\n        pass\n    raise\n"
+    property bool _cacheReadQueued: false
 
     function requestSizeCheck() {
-        if (sizeProc.running) { root._sizeCheckQueued = true; return }
-        sizeProc.running = true
+        if (catalogReadProc.running || statusReadProc.running || uiReadProc.running) {
+            root._cacheReadQueued = true
+            return
+        }
+        catalogReadProc.running = true
+        statusReadProc.running = true
+        uiReadProc.running = true
     }
 
-    function _applySizeLine(line) {
-        var parts = String(line || "").trim().split(/\s+/)
-        var cat = parts.length > 0 ? parseInt(parts[0], 10) : -1
-        var st = parts.length > 1 ? parseInt(parts[1], 10) : -1
-        var ui = parts.length > 2 ? parseInt(parts[2], 10) : -1
-        if (!isFinite(cat)) cat = -1
-        if (!isFinite(st)) st = -1
-        if (!isFinite(ui)) ui = -1
-        root.catalogSizeOk = cat >= 0 && cat <= F.MAX_CACHE_BYTES
-        root.statusSizeOk = st >= 0 && st <= F.MAX_SMALL_JSON_BYTES
-        root.uiSizeOk = ui >= 0 && ui <= F.MAX_SMALL_JSON_BYTES
-        if (!root.catalogSizeOk) {
-            root.cachedModel = null
-            root.cacheFetchedMs = NaN
-            root.cacheFetchedIso = ""
-        }
+    // Split the reader output into its status line and the content after it.
+    function _parseBounded(out) {
+        if (typeof out !== "string" || out.length === 0) return { ok: false, text: "" }
+        var nl = out.indexOf("\n")
+        var head = nl < 0 ? out.replace(/\n$/, "") : out.slice(0, nl)
+        if (head !== "OK") return { ok: false, text: "" }
+        return { ok: true, text: nl < 0 ? "" : out.slice(nl + 1) }
     }
 
     function _withinTextLimit(txt, limit) {
         return typeof txt === "string" && txt.length <= limit
+    }
+
+    function _clearCache() {
+        root.cachedModel = null
+        root.cacheFetchedMs = NaN
+        root.cacheFetchedIso = ""
+    }
+
+    function _onCatalogRead(out) {
+        var r = root._parseBounded(out)
+        if (!r.ok) {
+            root._clearCache()
+            return
+        }
+        root._loadCacheText(r.text)
+    }
+
+    function _onStatusRead(out) {
+        var r = root._parseBounded(out)
+        if (!r.ok) return
+        root._loadStatusText(r.text)
+    }
+
+    function _onUiRead(out) {
+        var r = root._parseBounded(out)
+        if (!r.ok || !root._withinTextLimit(r.text, F.MAX_SMALL_JSON_BYTES)) return
+        try {
+            var d = JSON.parse(r.text)
+            if (d && typeof d.lastOpenedFetchedAt === "string") root.lastOpenedFetchedAt = d.lastOpenedFetchedAt
+        } catch (e) {}
     }
 
     // Strict schema check before accepting cached catalog.json; invalid cache is ignored.
@@ -290,65 +317,61 @@ Panel {
         root.requestSizeCheck()
     }
 
-    // Paths stay empty until the size check allows them, so an oversized file is never read.
-    FileView {
-        id: catalogFile
-        path: root.catalogSizeOk ? root.cacheDir + "/catalog.json" : ""
-        blockLoading: false
-        watchChanges: false
-        printErrors: false
-        onFileChanged: root.requestSizeCheck()
-        onLoaded: root._loadCacheText(text())
-    }
-
-    FileView {
-        id: statusFile
-        path: root.statusSizeOk ? root.cacheDir + "/status.json" : ""
-        blockLoading: false
-        watchChanges: false
-        printErrors: false
-        onFileChanged: root.requestSizeCheck()
-        onLoaded: root._loadStatusText(text())
-    }
-
-    FileView {
-        id: uiFile
-        path: root.uiSizeOk ? root.cacheDir + "/ui.json" : ""
-        atomicWrites: true
-        printErrors: false
-        onLoaded: {
-            try {
-                var txt = text()
-                if (!root._withinTextLimit(txt, F.MAX_SMALL_JSON_BYTES)) return
-                var d = JSON.parse(txt)
-                if (d && typeof d.lastOpenedFetchedAt === "string") root.lastOpenedFetchedAt = d.lastOpenedFetchedAt
-            } catch (e) {}
+    Process {
+        id: catalogReadProc
+        running: false
+        command: ["python3", "-c", root.boundedReadCode, root.cacheDir + "/catalog.json", String(F.MAX_CACHE_BYTES)]
+        stdout: StdioCollector {
+            id: catalogReadOut
+            onStreamFinished: root._onCatalogRead(text)
         }
     }
-
     Process {
-        id: sizeProc
+        id: statusReadProc
         running: false
-        command: ["python3", "-c",
-            "import os,sys\nfor p in sys.argv[1:]:\n print(os.path.getsize(p) if os.path.isfile(p) else -1)",
-            root.cacheDir + "/catalog.json", root.cacheDir + "/status.json", root.cacheDir + "/ui.json"]
+        command: ["python3", "-c", root.boundedReadCode, root.cacheDir + "/status.json", String(F.MAX_SMALL_JSON_BYTES)]
         stdout: StdioCollector {
-            id: sizeOut
-            onStreamFinished: {
-                root._applySizeLine(text)
-                if (root.catalogSizeOk) catalogFile.reload()
-                if (root.statusSizeOk) statusFile.reload()
-                if (root.uiSizeOk) uiFile.reload()
+            id: statusReadOut
+            onStreamFinished: root._onStatusRead(text)
+        }
+    }
+    Process {
+        id: uiReadProc
+        running: false
+        command: ["python3", "-c", root.boundedReadCode, root.cacheDir + "/ui.json", String(F.MAX_SMALL_JSON_BYTES)]
+        stdout: StdioCollector {
+            id: uiReadOut
+            onStreamFinished: root._onUiRead(text)
+        }
+    }
+    // Write-only: ui.json is replaced atomically (temp file + os.replace). Nothing reads it here.
+    Process {
+        id: uiWriteProc
+        running: false
+        property string pendingText: ""
+        function writeText(s) {
+            pendingText = s
+            if (!running) {
+                command = ["python3", "-c", root.atomicWriteCode, root.cacheDir + "/ui.json", pendingText]
+                running = true
+            }
+        }
+        onRunningChanged: {
+            if (running) return
+            var want = ["python3", "-c", root.atomicWriteCode, root.cacheDir + "/ui.json", pendingText]
+            if (JSON.stringify(command) !== JSON.stringify(want)) {
+                command = want
+                running = true
             }
         }
     }
     Connections {
-        target: sizeProc
+        target: catalogReadProc
         function onRunningChanged() {
-            if (sizeProc.running) return
-            if (root._sizeCheckQueued) {
-                root._sizeCheckQueued = false
-                sizeProc.running = true
+            if (catalogReadProc.running || statusReadProc.running || uiReadProc.running) return
+            if (root._cacheReadQueued) {
+                root._cacheReadQueued = false
+                root.requestSizeCheck()
             }
         }
     }
@@ -356,7 +379,7 @@ Panel {
     function _markOpenedSeen() {
         if (root.cacheFetchedIso !== "" && root.lastOpenedFetchedAt !== root.cacheFetchedIso) {
             root.lastOpenedFetchedAt = root.cacheFetchedIso
-            uiFile.setText(JSON.stringify({ lastOpenedFetchedAt: root.lastOpenedFetchedAt }) + "\n")
+            uiWriteProc.writeText(JSON.stringify({ lastOpenedFetchedAt: root.lastOpenedFetchedAt }) + "\n")
         }
     }
 

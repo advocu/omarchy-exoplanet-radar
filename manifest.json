@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "io.github.advocu.exoplanet-radar",
   "name": "Exoplanet Radar",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "author": "Suyash Verma",
   "description": "Confirmed exoplanets from the NASA Exoplanet Archive in your bar: a unified radar-style orbit map, a plain-English Goldilocks scorecard, Asteroid Radar-style hologram mode, and daily auto-refresh.",
   "kinds": [
