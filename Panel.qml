@@ -149,11 +149,47 @@ Panel {
         return "snapshot"
     }
 
+    // v1.4.2 resource limits (marketplace review #19990). Constants live in Formatters.js with the same names and values as update_catalog.py.
+
+    // Size gate: FileView loads a whole file, so catalog/status/ui paths stay empty until
+    // a small python3 size check says each file is within its byte cap.
+    property bool catalogSizeOk: false
+    property bool statusSizeOk: false
+    property bool uiSizeOk: false
+    property bool _sizeCheckQueued: false
+
+    function requestSizeCheck() {
+        if (sizeProc.running) { root._sizeCheckQueued = true; return }
+        sizeProc.running = true
+    }
+
+    function _applySizeLine(line) {
+        var parts = String(line || "").trim().split(/\s+/)
+        var cat = parts.length > 0 ? parseInt(parts[0], 10) : -1
+        var st = parts.length > 1 ? parseInt(parts[1], 10) : -1
+        var ui = parts.length > 2 ? parseInt(parts[2], 10) : -1
+        if (!isFinite(cat)) cat = -1
+        if (!isFinite(st)) st = -1
+        if (!isFinite(ui)) ui = -1
+        root.catalogSizeOk = cat >= 0 && cat <= F.MAX_CACHE_BYTES
+        root.statusSizeOk = st >= 0 && st <= F.MAX_SMALL_JSON_BYTES
+        root.uiSizeOk = ui >= 0 && ui <= F.MAX_SMALL_JSON_BYTES
+        if (!root.catalogSizeOk) {
+            root.cachedModel = null
+            root.cacheFetchedMs = NaN
+            root.cacheFetchedIso = ""
+        }
+    }
+
+    function _withinTextLimit(txt, limit) {
+        return typeof txt === "string" && txt.length <= limit
+    }
+
     // Strict schema check before accepting cached catalog.json; invalid cache is ignored.
     function _validateCatalogRaw(raw) {
         if (!raw || typeof raw !== "object") return false
         if (raw.schemaVersion !== 1) return false
-        if (!Array.isArray(raw.planets) || raw.planets.length < 6000) return false
+        if (!Array.isArray(raw.planets) || raw.planets.length < 6000 || raw.planets.length > F.MAX_ROWS) return false
         if (typeof raw.fetchedAt !== "string" || !isFinite(Date.parse(raw.fetchedAt))) return false
         if (!raw.counts || typeof raw.counts.kept !== "number" || raw.counts.kept < 6000) return false
         if (raw.counts.kept !== raw.planets.length) return false
@@ -162,12 +198,26 @@ Panel {
             var row = raw.planets[i]
             if (typeof row !== "object" || row === null || Array.isArray(row)) return false
             if (typeof row.pl_name !== "string" || row.pl_name.length === 0) return false
+            var keys = Object.keys(row)
+            if (keys.length > F.MAX_KEYS_PER_ROW) return false
+            for (var k = 0; k < keys.length; k++) {
+                if (keys[k].length > F.MAX_FIELD_CHARS) return false
+                var v = row[keys[k]]
+                if (typeof v === "string" && v.length > F.MAX_FIELD_CHARS) return false
+            }
         }
         return true
     }
 
     function _loadCacheText(txt) {
         if (!txt || txt.trim().length === 0) { root.cachedModel = null; root.cacheFetchedMs = NaN; root.cacheFetchedIso = ""; return }
+        if (!root._withinTextLimit(txt, F.MAX_CACHE_BYTES)) {
+            console.warn("exoplanetradar: ignoring oversized cached catalog.json; falling back to snapshot")
+            root.cachedModel = null
+            root.cacheFetchedMs = NaN
+            root.cacheFetchedIso = ""
+            return
+        }
         var raw = null
         try { raw = JSON.parse(txt) } catch (e) { raw = null }
         if (!root._validateCatalogRaw(raw)) {
@@ -179,6 +229,13 @@ Panel {
         }
         try {
             var model = F.fromCatalog(raw)
+            if (!model) {
+                console.warn("exoplanetradar: catalog model refused the cache; falling back to snapshot")
+                root.cachedModel = null
+                root.cacheFetchedMs = NaN
+                root.cacheFetchedIso = ""
+                return
+            }
             root.cachedModel = model
             root.cacheFetchedMs = Date.parse(raw.fetchedAt)
             root.cacheFetchedIso = raw.fetchedAt
@@ -194,6 +251,7 @@ Panel {
 
     function _loadStatusText(txt) {
         if (!txt || txt.trim().length === 0) return
+        if (!root._withinTextLimit(txt, F.MAX_SMALL_JSON_BYTES)) return
         var d = null
         try { d = JSON.parse(txt) } catch (e) { return }
         if (!d || typeof d !== "object") return
@@ -229,38 +287,69 @@ Panel {
         } catch (e) {
             console.warn("exoplanetradar: failed to load bundled shards:", e)
         }
+        root.requestSizeCheck()
     }
 
+    // Paths stay empty until the size check allows them, so an oversized file is never read.
     FileView {
         id: catalogFile
-        path: root.cacheDir + "/catalog.json"
+        path: root.catalogSizeOk ? root.cacheDir + "/catalog.json" : ""
         blockLoading: false
-        watchChanges: true
+        watchChanges: false
         printErrors: false
-        onFileChanged: reload()
+        onFileChanged: root.requestSizeCheck()
         onLoaded: root._loadCacheText(text())
     }
 
     FileView {
         id: statusFile
-        path: root.cacheDir + "/status.json"
+        path: root.statusSizeOk ? root.cacheDir + "/status.json" : ""
         blockLoading: false
-        watchChanges: true
+        watchChanges: false
         printErrors: false
-        onFileChanged: reload()
+        onFileChanged: root.requestSizeCheck()
         onLoaded: root._loadStatusText(text())
     }
 
     FileView {
         id: uiFile
-        path: root.cacheDir + "/ui.json"
+        path: root.uiSizeOk ? root.cacheDir + "/ui.json" : ""
         atomicWrites: true
         printErrors: false
         onLoaded: {
             try {
-                var d = JSON.parse(text())
+                var txt = text()
+                if (!root._withinTextLimit(txt, F.MAX_SMALL_JSON_BYTES)) return
+                var d = JSON.parse(txt)
                 if (d && typeof d.lastOpenedFetchedAt === "string") root.lastOpenedFetchedAt = d.lastOpenedFetchedAt
             } catch (e) {}
+        }
+    }
+
+    Process {
+        id: sizeProc
+        running: false
+        command: ["python3", "-c",
+            "import os,sys\nfor p in sys.argv[1:]:\n print(os.path.getsize(p) if os.path.isfile(p) else -1)",
+            root.cacheDir + "/catalog.json", root.cacheDir + "/status.json", root.cacheDir + "/ui.json"]
+        stdout: StdioCollector {
+            id: sizeOut
+            onStreamFinished: {
+                root._applySizeLine(text)
+                if (root.catalogSizeOk) catalogFile.reload()
+                if (root.statusSizeOk) statusFile.reload()
+                if (root.uiSizeOk) uiFile.reload()
+            }
+        }
+    }
+    Connections {
+        target: sizeProc
+        function onRunningChanged() {
+            if (sizeProc.running) return
+            if (root._sizeCheckQueued) {
+                root._sizeCheckQueued = false
+                sizeProc.running = true
+            }
         }
     }
 
@@ -313,14 +402,12 @@ Panel {
         if (ok) {
             root.statusResult = ""
             root.statusError = ""
-            catalogFile.reload()
-            statusFile.reload()
+            root.requestSizeCheck()
         } else {
             root.statusResult = "error"
             root.statusError = line || "refresh failed"
             console.warn("exoplanetradar: refresh failed:", root.statusError)
-            statusFile.reload()
-            catalogFile.reload()
+            root.requestSizeCheck()
         }
     }
 
@@ -384,7 +471,7 @@ Panel {
             root.statusResult = "error"
             root.statusError = "refresh timed out"
             root.now = Date.now()
-            statusFile.reload()
+            root.requestSizeCheck()
         }
     }
     Timer {

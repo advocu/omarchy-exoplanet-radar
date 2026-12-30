@@ -74,6 +74,8 @@ Badges:
   - `cached 2 d ago (offline)`
   - `snapshot 22 Dec 2026`
 
+- **Resource limits:** The saved cache is used only if it is at most 16 MiB, has at most 20,000 rows, and has fields of at most 256 characters. Otherwise Exoplanet Radar falls back to the bundled snapshot.
+
 ## Keyboard shortcuts & controls
 
 | Input | Action |

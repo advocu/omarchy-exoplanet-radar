@@ -53,6 +53,14 @@ ATTEMPTS = 2  # first try + one retry
 MIN_ARCHIVE_ROWS = 6000
 MAX_DROP = 0.10
 DEFAULT_MAX_AGE_H = 24
+# v1.4.2 resource limits (marketplace review #19990). Same names and values in Panel.qml and Formatters.js.
+# Real snapshot: 4,813,305 bytes, 6,429 rows, longest field 60 chars, 35 keys per row.
+MAX_ROWS = 20000
+MAX_FIELD_CHARS = 256
+MAX_COLUMNS = 128
+MAX_KEYS_PER_ROW = 64
+MAX_CACHE_BYTES = 16 * 1024 * 1024
+MAX_SMALL_JSON_BYTES = 64 * 1024
 PC_TO_LY = 3.26156
 STRING_COLS = {"pl_name", "hostname", "pl_bmassprov", "st_spectype", "disc_pubdate",
                "disc_facility", "disc_telescope", "discoverymethod"}
@@ -231,12 +239,39 @@ def refresh_lock(lock_dir):
         f.close()
 
 
-def read_json(path):
+def read_json(path, max_bytes=None):
+    """Load JSON, or None. With max_bytes, a larger file is not read at all."""
     try:
+        if max_bytes is not None and os.path.getsize(path) > max_bytes:
+            return None
         with open(path, encoding="utf-8") as f:
             return json.load(f)
     except Exception:
         return None
+
+
+def catalog_json_bytes(cat):
+    """Exact bytes write_json would store for this catalog."""
+    return (json.dumps(cat, ensure_ascii=False, separators=(",", ":"), allow_nan=False) + "\n").encode("utf-8")
+
+
+def check_catalog_bounds(cat):
+    """Raise DataError if a built catalog exceeds the row, key, or field limits."""
+    planets = cat.get("planets") if isinstance(cat, dict) else None
+    if not isinstance(planets, list):
+        raise DataError("catalog has no planets list")
+    if len(planets) > MAX_ROWS:
+        raise DataError("catalog has %d rows (> %d)" % (len(planets), MAX_ROWS))
+    for i, row in enumerate(planets):
+        if not isinstance(row, dict):
+            continue
+        if len(row) > MAX_KEYS_PER_ROW:
+            raise DataError("catalog row %d has %d keys (> %d)" % (i, len(row), MAX_KEYS_PER_ROW))
+        for k, v in row.items():
+            if isinstance(k, str) and len(k) > MAX_FIELD_CHARS:
+                raise DataError("catalog row %d has a key longer than %d chars" % (i, MAX_FIELD_CHARS))
+            if isinstance(v, str) and len(v) > MAX_FIELD_CHARS:
+                raise DataError("catalog row %d field %s longer than %d chars" % (i, k, MAX_FIELD_CHARS))
 
 
 # ---------------------------------------------------------------- fetch
@@ -325,28 +360,43 @@ def parse_csv(data):
     except StopIteration:
         raise DataError("empty reply")
     header = [h.strip() for h in header]
+    if len(header) > MAX_COLUMNS:
+        raise DataError("too many CSV columns: %d (> %d)" % (len(header), MAX_COLUMNS))
+    for h in header:
+        if len(h) > MAX_FIELD_CHARS:
+            raise DataError("CSV header field longer than %d chars" % MAX_FIELD_CHARS)
     missing = [c for c in COLUMNS if c not in header]
     if missing:
         raise DataError("missing columns: " + ",".join(missing))
     idx = {c: header.index(c) for c in COLUMNS}
     rows, names = [], set()
-    for n, rec in enumerate(reader, start=2):
-        if not rec:
-            continue
-        if len(rec) != len(header):
-            raise DataError("row %d: truncated or malformed (%d of %d fields)" % (n, len(rec), len(header)))
-        row = {}
-        for c in COLUMNS:
-            v = rec[idx[c]]
-            row[c] = (v.strip() or None) if c in STRING_COLS else _num(c, v, n)
-        if not row["pl_name"] or not row["hostname"]:
-            raise DataError("row %d: empty pl_name or hostname" % n)
-        if row["pl_name"] in names:
-            raise DataError("duplicate pl_name: " + row["pl_name"])
-        if row["pl_controv_flag"] not in (0, 1):
-            raise DataError("row %d: unexpected pl_controv_flag %r" % (n, row["pl_controv_flag"]))
-        names.add(row["pl_name"])
-        rows.append(row)
+    try:
+        for n, rec in enumerate(reader, start=2):
+            if not rec:
+                continue
+            if len(rows) > MAX_ROWS:
+                raise DataError("more than %d CSV rows" % MAX_ROWS)
+            if len(rec) > MAX_COLUMNS:
+                raise DataError("row %d: too many fields (%d > %d)" % (n, len(rec), MAX_COLUMNS))
+            for v in rec:
+                if len(v) > MAX_FIELD_CHARS:
+                    raise DataError("row %d: field longer than %d chars" % (n, MAX_FIELD_CHARS))
+            if len(rec) != len(header):
+                raise DataError("row %d: truncated or malformed (%d of %d fields)" % (n, len(rec), len(header)))
+            row = {}
+            for c in COLUMNS:
+                v = rec[idx[c]]
+                row[c] = (v.strip() or None) if c in STRING_COLS else _num(c, v, n)
+            if not row["pl_name"] or not row["hostname"]:
+                raise DataError("row %d: empty pl_name or hostname" % n)
+            if row["pl_name"] in names:
+                raise DataError("duplicate pl_name: " + row["pl_name"])
+            if row["pl_controv_flag"] not in (0, 1):
+                raise DataError("row %d: unexpected pl_controv_flag %r" % (n, row["pl_controv_flag"]))
+            names.add(row["pl_name"])
+            rows.append(row)
+    except csv.Error as ex:
+        raise DataError("malformed CSV: %s" % ex)
     return rows
 
 
@@ -427,6 +477,10 @@ def build_catalog(rows, fetched_at, prev=None, snapshot_mode=False, baseline=Non
             p["firstSeen"] = today
             p["new"] = True
         planets.append(p)
+    if len(rows) > MAX_ROWS:
+        raise DataError("more than %d archive rows" % MAX_ROWS)
+    if len(planets) > MAX_ROWS:
+        raise DataError("more than %d kept rows" % MAX_ROWS)
     planets.sort(key=lambda p: p["pl_name"])
     cat = {
         "schemaVersion": SCHEMA_VERSION,
@@ -610,7 +664,7 @@ def find_baseline():
     for c in (os.path.join(here, "snapshot", "catalog.json"),
               os.path.join(parent, "snapshot", "catalog.json")):
         if os.path.exists(c):
-            b = read_json(c)
+            b = read_json(c, MAX_CACHE_BYTES)
             if isinstance(b, dict) and isinstance(b.get("planets"), list):
                 return b
     for d in (here, os.path.join(here, "snapshot"), os.path.join(parent, "snapshot")):
@@ -659,10 +713,10 @@ def main(argv=None):
 
 def _run(a, cache_dir, snapshot_mode, status_dir, status_path, snap_path):
     cat_path = os.path.join(cache_dir, "catalog.json")
-    prev = read_json(cat_path) if not snapshot_mode else None
+    prev = read_json(cat_path, MAX_CACHE_BYTES) if not snapshot_mode else None
     prev_ok = isinstance(prev, dict) and isinstance(prev.get("planets"), list)
     started = now_utc()
-    prev_status = read_json(status_path)
+    prev_status = read_json(status_path, MAX_SMALL_JSON_BYTES)
     last_changes = prev_status.get("changes") if isinstance(prev_status, dict) else None
     if not isinstance(last_changes, dict):
         last_changes = dict(ZERO_CHANGES)
@@ -704,8 +758,13 @@ def _run(a, cache_dir, snapshot_mode, status_dir, status_path, snap_path):
         c = cat["counts"]
         if c["kept"] == 0:
             raise DataError("no planets kept")
+        check_catalog_bounds(cat)
+        payload = catalog_json_bytes(cat)
+        if len(payload) > MAX_CACHE_BYTES:
+            raise DataError("catalog is %d bytes (> %d); keeping the last good cache" % (len(payload), MAX_CACHE_BYTES))
         out = snap_path if snapshot_mode else cat_path
-        write_json(out, cat)
+        atomic_write(out, payload)
+        catalog_bytes = len(payload)
     except Exception as ex:
         reason = str(ex) or type(ex).__name__
         status(False, "error", error=reason[:300], keptPreviousCache=prev_ok)
@@ -722,7 +781,7 @@ def _run(a, cache_dir, snapshot_mode, status_dir, status_path, snap_path):
     else:
         changes = dict(ZERO_CHANGES)
     status(True, "snapshot" if snapshot_mode else "updated", counts=c, fetchedAt=cat["fetchedAt"],
-           bytes=info["bytes"], forced=bool(a.force), changes=changes)
+           bytes=info["bytes"], catalogBytes=catalog_bytes, forced=bool(a.force), changes=changes)
     stamp = started.astimezone(IST).strftime("%H:%M IST")
     if snapshot_mode:
         print("OK snapshot %d planets (%d archive, %d disputed hidden) %s" % (c["kept"], c["archiveTotal"], c["disputedExcluded"], stamp))

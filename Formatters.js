@@ -8,6 +8,28 @@ var LY_PER_LEGACY_UNIT = 3.26156
 var EARTH_MASSES_PER_JUPITER = 317.8
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
+// v1.4.2 resource limits (marketplace review #19990). Same names and values as update_catalog.py and Panel.qml.
+var MAX_ROWS = 20000
+var MAX_FIELD_CHARS = 256
+var MAX_COLUMNS = 128
+var MAX_KEYS_PER_ROW = 64
+var MAX_CACHE_BYTES = 16 * 1024 * 1024
+var MAX_SMALL_JSON_BYTES = 64 * 1024
+
+function _boundPlanetStrings(planets) {
+    // Truncate over-long strings in place only when a field exceeds MAX_FIELD_CHARS.
+    // Valid catalog strings are at most 60 chars, so this leaves real data unchanged.
+    for (var i = 0; i < planets.length; i++) {
+        var row = planets[i]
+        if (!row || typeof row !== "object") continue
+        var keys = Object.keys(row)
+        for (var k = 0; k < keys.length; k++) {
+            var v = row[keys[k]]
+            if (typeof v === "string" && v.length > MAX_FIELD_CHARS) row[keys[k]] = v.slice(0, MAX_FIELD_CHARS)
+        }
+    }
+}
+
 function isNull(v) {
     return typeof v !== "number" || !isFinite(v)   // null, undefined, NaN, +/-Infinity, and any non-number (strings, objects, booleans)
 }
@@ -407,8 +429,10 @@ function stableDesc(arr, key) {  // stable sort by key descending (like Python's
 
 function _hostIndex(planets) {
     var h = Object.create(null)
+    if (!planets || planets.length > MAX_ROWS) return h
     for (var i = 0; i < planets.length; i++) {
-        var k = planets[i].hostname
+        var k = planets[i] ? planets[i].hostname : ""
+        if (typeof k === "string" && k.length > MAX_FIELD_CHARS) k = k.slice(0, MAX_FIELD_CHARS)
         if (!h[k]) h[k] = []
         h[k].push(i)
     }
@@ -430,9 +454,14 @@ function _finish(meta, planets, pages, kind) {
 
 // Live / cached catalog.json (object or JSON text): {meta..., planets:[{...}]}.
 function fromCatalog(cat) {
-    if (typeof cat === "string") cat = JSON.parse(cat)
+    if (typeof cat === "string") {
+        if (cat.length > MAX_CACHE_BYTES) return null
+        cat = JSON.parse(cat)
+    }
     if (!cat || !Array.isArray(cat.planets)) throw new Error("catalog has no planets")
+    if (cat.planets.length > MAX_ROWS) return null
     var planets = cat.planets.filter(function (p) { return p && p.pl_controv_flag !== 1 })
+    _boundPlanetStrings(planets)
     var filtered = planets.length !== cat.planets.length
     var meta = ({})
     for (var k in cat) if (k !== "planets" && k !== "pages") meta[k] = cat[k]
